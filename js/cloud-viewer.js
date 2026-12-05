@@ -378,6 +378,40 @@ window.TeaCloudViewer = (() => {
       }
     }
 
+    // Build smooth canopy envelope (3x3 dilation + 4-pass Gaussian blur) so flight grids stay planar
+    const dilated = new Float32Array(fullCanopyGrid);
+    for (let y = 0; y < ny; y++) {
+      for (let x = 0; x < nx; x++) {
+        let m = fullCanopyGrid[y * nx + x];
+        for (let dy = -1; dy <= 1; dy++) {
+          const yy = Math.min(ny - 1, Math.max(0, y + dy));
+          for (let dx = -1; dx <= 1; dx++) {
+            const xx = Math.min(nx - 1, Math.max(0, x + dx));
+            if (fullCanopyGrid[yy * nx + xx] > m) m = fullCanopyGrid[yy * nx + xx];
+          }
+        }
+        dilated[y * nx + x] = m;
+      }
+    }
+    const smoothBuf = new Float32Array(dilated);
+    for (let pass = 0; pass < 4; pass++) {
+      for (let y = 0; y < ny; y++) {
+        for (let x = 0; x < nx; x++) {
+          const xl = Math.max(0, x - 1), xr = Math.min(nx - 1, x + 1);
+          smoothBuf[y * nx + x] = 0.25 * dilated[y * nx + xl] + 0.5 * dilated[y * nx + x] + 0.25 * dilated[y * nx + xr];
+        }
+      }
+      for (let y = 0; y < ny; y++) {
+        const yu = Math.max(0, y - 1), yd = Math.min(ny - 1, y + 1);
+        for (let x = 0; x < nx; x++) {
+          dilated[y * nx + x] = 0.25 * smoothBuf[yu * nx + x] + 0.5 * smoothBuf[y * nx + x] + 0.25 * smoothBuf[yd * nx + x];
+        }
+      }
+    }
+    for (let k = 0; k < nx * ny; k++) {
+      fullCanopyGrid[k] = Math.max(dilated[k], teaGrid[k]);
+    }
+
     let hagMax = 1.0;
     for (let i = 0; i < n; i++) {
       const gx = Math.min(nx - 1, Math.max(0, Math.floor((lx[i] - minX) / cellSize)));

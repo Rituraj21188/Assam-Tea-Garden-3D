@@ -120,6 +120,43 @@ window.TeaDroneSim = (() => {
     return emptyRings.some((r) => pointInRing(x, y, r));
   }
 
+  function scanlineIntervals(rotRings, v) {
+    const hits = [];
+    for (const r of rotRings) {
+      for (let i = 0; i < r.length - 1; i++) {
+        const [u1, v1] = r[i];
+        const [u2, v2] = r[i + 1];
+        if ((v1 <= v && v2 > v) || (v2 <= v && v1 > v)) {
+          const t = (v - v1) / (v2 - v1);
+          hits.push(u1 + t * (u2 - u1));
+        }
+      }
+    }
+    hits.sort((a, b) => a - b);
+    const out = [];
+    for (let k = 0; k + 1 < hits.length; k += 2) {
+      if (hits[k + 1] > hits[k]) out.push([hits[k], hits[k + 1]]);
+    }
+    return out;
+  }
+
+  function subtractIntervals(bases, excludes) {
+    let cur = bases;
+    for (const [ex0, ex1] of excludes) {
+      const next = [];
+      for (const [a, b] of cur) {
+        if (ex1 <= a || ex0 >= b) {
+          next.push([a, b]);
+        } else {
+          if (ex0 > a) next.push([a, ex0]);
+          if (ex1 < b) next.push([ex1, b]);
+        }
+      }
+      cur = next;
+    }
+    return cur;
+  }
+
   function generateSprayPath() {
     segments = [];
     totalPathLen = 0;
@@ -130,59 +167,81 @@ window.TeaDroneSim = (() => {
     const cosA = Math.cos(rad);
     const sinA = Math.sin(rad);
 
-    // Rotate boundary into sweep frame (u along swath, v across swaths)
-    const rotRings = boundaryRings.map((ring) =>
+    // Rotate boundary & empty patch into sweep frame (u along swath, v across swaths)
+    const rotBoundary = boundaryRings.map((ring) =>
+      ring.map(([x, y]) => [x * cosA + y * sinA, -x * sinA + y * cosA])
+    );
+    const rotEmpty = emptyRings.map((ring) =>
       ring.map(([x, y]) => [x * cosA + y * sinA, -x * sinA + y * cosA])
     );
 
     let minV = Infinity, maxV = -Infinity;
-    for (const r of rotRings) {
+    for (const r of rotBoundary) {
       for (const [, v] of r) {
         if (v < minV) minV = v;
         if (v > maxV) maxV = v;
       }
     }
 
-    const lines = [];
+    const toWorld = (u, v) => [u * cosA - v * sinA, u * sinA + v * cosA];
+    const passes = [];
     for (let v = minV + swathWidth * 0.5; v <= maxV - swathWidth * 0.25; v += swathWidth) {
-      const hits = [];
-      for (const r of rotRings) {
-        for (let i = 0; i < r.length - 1; i++) {
-          const [u1, v1] = r[i];
-          const [u2, v2] = r[i + 1];
-          if ((v1 <= v && v2 > v) || (v2 <= v && v1 > v)) {
-            const t = (v - v1) / (v2 - v1);
-            hits.push(u1 + t * (u2 - u1));
-          }
-        }
-      }
-      hits.sort((a, b) => a - b);
-      for (let k = 0; k + 1 < hits.length; k += 2) {
-        const uStart = hits[k], uEnd = hits[k + 1];
-        if (uEnd - uStart < 1.5) continue;
-        lines.push({ v, uStart, uEnd });
+      const bInts = scanlineIntervals(rotBoundary, v);
+      const eInts = scanlineIntervals(rotEmpty, v).map(([a, b]) => [a - 0.4, b + 0.4]);
+      const validInts = subtractIntervals(bInts, eInts);
+      for (const [uStart, uEnd] of validInts) {
+        if (uEnd - uStart < 2.0) continue;
+        passes.push({
+          v,
+          a: toWorld(uStart, v),
+          b: toWorld(uEnd, v),
+        });
       }
     }
 
-    // Build continuous boustrophedon polyline and subdivide into ~1.8m spray-checked segments
-    const rawPts = [];
-    lines.forEach((ln, idx) => {
-      const rev = idx % 2 === 1;
-      const uA = rev ? ln.uEnd : ln.uStart;
-      const uB = rev ? ln.uStart : ln.uEnd;
-      const toWorld = (u, v) => [u * cosA - v * sinA, u * sinA + v * cosA];
-      rawPts.push({ pt: toWorld(uA, ln.v), isTurn: idx > 0 });
-      rawPts.push({ pt: toWorld(uB, ln.v), isTurn: false });
-    });
+    if (!passes.length) return;
 
-    for (let i = 0; i + 1 < rawPts.length; i++) {
-      const [x0, y0] = rawPts[i].pt;
-      const [x1, y1] = rawPts[i + 1].pt;
+    // Greedy nearest-endpoint scheduling keeps passes inside one tea lobe before hopping to the next
+    const remaining = passes.map((p, idx) => ({ ...p, idx }));
+    const ordered = [];
+    let first = remaining.shift();
+    ordered.push({ start: first.a, end: first.b });
+    let curPt = first.b;
+
+    while (remaining.length) {
+      let bestI = 0;
+      let bestDist = Infinity;
+      let bestFlip = false;
+      for (let i = 0; i < remaining.length; i++) {
+        const p = remaining[i];
+        const da = Math.hypot(p.a[0] - curPt[0], p.a[1] - curPt[1]);
+        const db = Math.hypot(p.b[0] - curPt[0], p.b[1] - curPt[1]);
+        if (da < bestDist) { bestDist = da; bestI = i; bestFlip = false; }
+        if (db < bestDist) { bestDist = db; bestI = i; bestFlip = true; }
+      }
+      const chosen = remaining.splice(bestI, 1)[0];
+      const start = bestFlip ? chosen.b : chosen.a;
+      const end = bestFlip ? chosen.a : chosen.b;
+      ordered.push({ start, end });
+      curPt = end;
+    }
+
+    // Build continuous flight segments: turn/transit hops have spray=false, tea passes have spray=true
+    const rawSegs = [];
+    for (let i = 0; i < ordered.length; i++) {
+      if (i > 0) {
+        rawSegs.push({ p0: ordered[i - 1].end, p1: ordered[i].start, isTurn: true });
+      }
+      rawSegs.push({ p0: ordered[i].start, p1: ordered[i].end, isTurn: false });
+    }
+
+    for (const rs of rawSegs) {
+      const [x0, y0] = rs.p0;
+      const [x1, y1] = rs.p1;
       const dx = x1 - x0, dy = y1 - y0;
       const fullLen = Math.hypot(dx, dy);
       if (fullLen < 0.2) continue;
 
-      const isTurnSeg = rawPts[i + 1].isTurn;
       const subSteps = Math.max(1, Math.ceil(fullLen / 1.8));
       for (let s = 0; s < subSteps; s++) {
         const t0 = s / subSteps, t1 = (s + 1) / subSteps;
@@ -192,8 +251,8 @@ window.TeaDroneSim = (() => {
         const segLen = Math.hypot(sx1 - sx0, sy1 - sy0);
         const insideB = isInsideBoundary(mx, my);
         const overEmpty = isInsideEmptyPatch(mx, my);
-        const spray = !isTurnSeg && insideB && !overEmpty;
-        segments.push({ x0: sx0, y0: sy0, x1: sx1, y1: sy1, len: segLen, spray, overEmpty, isTurn: isTurnSeg });
+        const spray = !rs.isTurn && insideB && !overEmpty;
+        segments.push({ x0: sx0, y0: sy0, x1: sx1, y1: sy1, len: segLen, spray, overEmpty, isTurn: rs.isTurn });
         totalPathLen += segLen;
         if (spray) totalSprayLen += segLen;
       }
@@ -359,19 +418,50 @@ window.TeaDroneSim = (() => {
     }
     if (!segments.length) return;
 
-    const pts = [];
+    const rawY = [];
+    const ptsXZ = [];
     for (let i = 0; i < segments.length; i++) {
       const s = segments[i];
       if (i === 0) {
-        const { flightY } = getFlightY(s.x0, -s.y0, sampleWorldY);
-        pts.push(new THREE.Vector3(s.x0, flightY, -s.y0));
+        rawY.push(getFlightY(s.x0, -s.y0, sampleWorldY).flightY);
+        ptsXZ.push([s.x0, -s.y0]);
       }
-      const { flightY } = getFlightY(s.x1, -s.y1, sampleWorldY);
-      pts.push(new THREE.Vector3(s.x1, flightY, -s.y1));
+      rawY.push(getFlightY(s.x1, -s.y1, sampleWorldY).flightY);
+      ptsXZ.push([s.x1, -s.y1]);
     }
-    pathLine = new THREE.Line(
-      new THREE.BufferGeometry().setFromPoints(pts),
-      new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.45 })
+
+    // Smooth elevation profile along the flight grid (5 passes of 5-tap blur) to eliminate any edge spikes
+    let ys = rawY.slice();
+    for (let pass = 0; pass < 5; pass++) {
+      const next = new Array(ys.length);
+      for (let i = 0; i < ys.length; i++) {
+        let sum = 0, wSum = 0;
+        for (let k = -3; k <= 3; k++) {
+          const j = Math.min(ys.length - 1, Math.max(0, i + k));
+          const w = 4 - Math.abs(k);
+          sum += ys[j] * w;
+          wSum += w;
+        }
+        next[i] = sum / wSum;
+      }
+      ys = next;
+    }
+
+    const sprayLinePts = [];
+    for (let i = 0; i < segments.length; i++) {
+      segments[i].fy0 = ys[i];
+      segments[i].fy1 = ys[i + 1];
+      if (segments[i].spray) {
+        sprayLinePts.push(
+          new THREE.Vector3(segments[i].x0, ys[i], -segments[i].y0),
+          new THREE.Vector3(segments[i].x1, ys[i + 1], -segments[i].y1)
+        );
+      }
+    }
+
+    pathLine = new THREE.LineSegments(
+      new THREE.BufferGeometry().setFromPoints(sprayLinePts),
+      new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.55 })
     );
     droneSimGroup.add(pathLine);
   }
@@ -545,8 +635,8 @@ window.TeaDroneSim = (() => {
 
     if (segments.length && droneGroup) {
       const s0 = segments[0];
-      const { flightY } = getFlightY(s0.x0, -s0.y0, sampleWorldY);
-      droneGroup.position.set(s0.x0, flightY, -s0.y0);
+      const startY = s0.fy0 !== undefined ? s0.fy0 : getFlightY(s0.x0, -s0.y0, sampleWorldY).flightY;
+      droneGroup.position.set(s0.x0, startY, -s0.y0);
       droneGroup.rotation.y = Math.atan2(s0.x1 - s0.x0, -(s0.y1 - s0.y0));
     }
     updateSimTelemetry(false, false, true);
@@ -666,8 +756,9 @@ window.TeaDroneSim = (() => {
     const ly = seg.y0 + (seg.y1 - seg.y0) * t;
     const wz = -ly;
 
-    const { flightY, canopyY, hagActual } = getFlightY(lx, wz, sampleWorldY);
-    const targetY = flightY;
+    const { groundY, canopyY } = sampleWorldY(lx, wz);
+    const targetY = seg.fy0 !== undefined ? (seg.fy0 + (seg.fy1 - seg.fy0) * t) : getFlightY(lx, wz, sampleWorldY).flightY;
+    const hagActual = targetY - groundY;
 
     // Smooth altitude & heading interpolation
     droneGroup.position.x = lx;
