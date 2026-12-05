@@ -1,0 +1,448 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Assam Tea Garden — 3D Point Cloud & Ortho GIS</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- MapLibre GL JS -->
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+  <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" />
+
+  <!-- PMTiles Protocol v3 -->
+  <script src="https://unpkg.com/pmtiles@3.2.0/dist/pmtiles.js"></script>
+
+  <!-- Three.js + OrbitControls + PLYLoader -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/PLYLoader.js"></script>
+
+  <!-- Loaders.gl for in-browser LAZ/LAS decompression -->
+  <script src="https://unpkg.com/@loaders.gl/core@3.4.4/dist/dist.min.js"></script>
+  <script src="https://unpkg.com/@loaders.gl/las@3.4.4/dist/dist.min.js"></script>
+
+  <!-- FontAwesome Icons -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
+
+  <style>
+    body, html {
+      margin: 0; padding: 0; height: 100%; width: 100%; overflow: hidden;
+      background: #0d1117; font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif;
+      touch-action: none; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none;
+    }
+    .viewport-canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+
+    .glass-hud {
+      background: rgba(13, 18, 30, 0.86);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border: 1px solid rgba(255, 255, 255, 0.11);
+      box-shadow: 0 18px 42px rgba(0, 0, 0, 0.60);
+    }
+
+    .safe-top { top: calc(env(safe-area-inset-top, 0px) + 0.75rem); }
+    .safe-bottom { bottom: calc(env(safe-area-inset-bottom, 0px) + 0.85rem); }
+
+    input[type=range].single-range {
+      -webkit-appearance: none;
+      background: rgba(51, 65, 85, 0.85);
+      border-radius: 9999px;
+      height: 5px;
+    }
+    input[type=range].single-range::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      height: 14px; width: 14px;
+      border-radius: 50%;
+      background: #38bdf8;
+      cursor: pointer;
+      box-shadow: 0 0 8px rgba(56, 189, 248, 0.6);
+    }
+
+    .dual-slider {
+      position: relative;
+      height: 22px;
+      display: flex;
+      align-items: center;
+    }
+    .dual-slider-track {
+      position: absolute;
+      left: 0; right: 0;
+      height: 5px;
+      border-radius: 9999px;
+      background: rgba(51, 65, 85, 0.85);
+    }
+    .dual-slider-fill {
+      position: absolute;
+      height: 5px;
+      border-radius: 9999px;
+      background: linear-gradient(90deg, #22c55e, #38bdf8);
+    }
+    .dual-slider input[type=range] {
+      position: absolute;
+      left: 0; width: 100%;
+      -webkit-appearance: none;
+      appearance: none;
+      background: transparent;
+      pointer-events: none;
+      margin: 0;
+      height: 22px;
+    }
+    .dual-slider input[type=range]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      pointer-events: auto;
+      height: 16px; width: 16px;
+      border-radius: 50%;
+      background: #e2e8f0;
+      border: 2px solid #38bdf8;
+      cursor: pointer;
+      box-shadow: 0 0 8px rgba(56, 189, 248, 0.6);
+    }
+    .dual-slider input[type=range]::-moz-range-thumb {
+      pointer-events: auto;
+      height: 16px; width: 16px;
+      border-radius: 50%;
+      background: #e2e8f0;
+      border: 2px solid #38bdf8;
+      cursor: pointer;
+    }
+
+    .colorbar-elev {
+      background: linear-gradient(90deg, #30123b, #268be3, #47e287, #f3c934, #da3826);
+    }
+    .colorbar-hag {
+      background: linear-gradient(90deg, #c69f68, #7ee787, #14b8a6, #06b6d4, #a855f7);
+    }
+
+    ::-webkit-scrollbar { width: 4px; }
+    ::-webkit-scrollbar-thumb { background: rgba(56, 189, 248, 0.35); border-radius: 4px; }
+  </style>
+</head>
+<body class="text-slate-100">
+
+  <!-- ENGINE 1: MapLibre GIS Orthomosaic View -->
+  <div id="map-engine-container" class="viewport-canvas hidden"></div>
+
+  <!-- ENGINE 2: Dedicated Three.js Point Cloud View -->
+  <div id="three-engine-container" class="viewport-canvas bg-[#0d1117]"></div>
+
+  <!-- Drag & Drop Overlay -->
+  <div id="drop-overlay" class="hidden fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm border-2 border-dashed border-emerald-400 flex flex-col items-center justify-center gap-2 pointer-events-none">
+    <i class="fa-solid fa-cloud-arrow-up text-4xl text-emerald-400"></i>
+    <p class="text-sm font-semibold text-emerald-200">Drop .laz, .las, or .ply point cloud to inspect</p>
+  </div>
+
+  <!-- Top Center Navigation & Mode Switcher -->
+  <nav class="hud-element absolute safe-top left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 glass-hud p-1 rounded-2xl max-w-[92vw]">
+    <button id="tab-btn-pcd" class="px-3 py-1.5 md:px-4 md:py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 transition whitespace-nowrap">
+      <i class="fa-solid fa-cubes-stacked text-xs"></i>
+      <span>3D Cloud</span>
+    </button>
+    <button id="tab-btn-ortho" class="px-3 py-1.5 md:px-4 md:py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 text-slate-400 hover:text-slate-200 transition whitespace-nowrap">
+      <i class="fa-solid fa-map text-xs"></i>
+      <span>Ortho GIS</span>
+    </button>
+  </nav>
+
+  <!-- Top Left Telemetry & Quick Action Toolbar -->
+  <header class="hud-element hidden sm:flex absolute safe-top left-4 z-20 flex-col gap-2">
+    <div class="glass-hud px-3 py-1.5 rounded-xl flex items-center gap-2.5">
+      <span id="status-dot" class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+      <span id="platform-title" class="font-bold tracking-wide text-[11px] uppercase text-emerald-400">Assam Tea Garden</span>
+      <div class="h-3 w-px bg-slate-700"></div>
+      <span id="status-text" class="text-[11px] text-slate-300 font-mono">Initializing...</span>
+      <span id="dataset-badge" class="hidden px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30 text-[9px] font-semibold uppercase">Sample</span>
+    </div>
+
+    <!-- Interactive Tool Modes (Orbit / Inspect / Measure / Snapshot) -->
+    <div id="pcd-toolbar" class="glass-hud p-1 rounded-xl flex items-center gap-1 w-fit">
+      <button id="tool-orbit" title="Orbit & Pan" class="tool-mode-btn px-2.5 py-1 rounded-lg text-[11px] bg-sky-500/20 text-sky-300 border border-sky-500/30 font-medium flex items-center gap-1.5">
+        <i class="fa-solid fa-rotate"></i><span>Orbit</span>
+      </button>
+      <button id="tool-inspect" title="Click any point to inspect attributes" class="tool-mode-btn px-2.5 py-1 rounded-lg text-[11px] text-slate-400 hover:text-slate-200 font-medium flex items-center gap-1.5">
+        <i class="fa-solid fa-crosshairs"></i><span>Inspect</span>
+      </button>
+      <button id="tool-measure" title="Click 2 points to measure distance & height" class="tool-mode-btn px-2.5 py-1 rounded-lg text-[11px] text-slate-400 hover:text-slate-200 font-medium flex items-center gap-1.5">
+        <i class="fa-solid fa-ruler"></i><span>Measure</span>
+      </button>
+      <div class="h-3.5 w-px bg-slate-700 mx-0.5"></div>
+      <button id="btn-snapshot" title="Save PNG screenshot" class="px-2 py-1 rounded-lg text-[11px] text-slate-300 hover:bg-slate-800"><i class="fa-solid fa-camera"></i></button>
+      <button id="btn-fullscreen" title="Toggle Fullscreen" class="px-2 py-1 rounded-lg text-[11px] text-slate-300 hover:bg-slate-800"><i class="fa-solid fa-expand"></i></button>
+      <button id="btn-hide-hud" title="Presentation Mode (Hide UI)" class="px-2 py-1 rounded-lg text-[11px] text-slate-300 hover:bg-slate-800"><i class="fa-regular fa-eye-slash"></i></button>
+    </div>
+  </header>
+
+  <!-- Restore HUD button when in Presentation Mode -->
+  <button id="btn-show-hud" class="hidden absolute safe-top left-4 z-40 glass-hud px-3 py-1.5 rounded-xl text-xs text-slate-200 hover:text-emerald-300 flex items-center gap-1.5">
+    <i class="fa-regular fa-eye"></i><span>Show UI</span>
+  </button>
+
+  <!-- Bottom-Left Live Inspector / Measurement / Colorbar Legend -->
+  <div id="bottom-left-hud" class="hud-element hidden sm:flex flex-col gap-2 absolute safe-bottom left-4 z-20 max-w-xs">
+    <!-- Point Inspect / Measurement Readout -->
+    <div id="probe-card" class="hidden glass-hud px-3 py-2.5 rounded-xl text-[11px] space-y-1">
+      <div class="flex items-center justify-between gap-4 border-b border-slate-800 pb-1">
+        <span id="probe-title" class="font-semibold text-sky-300 uppercase tracking-wider text-[10px]">Point Inspector</span>
+        <button id="btn-clear-probe" class="text-slate-400 hover:text-white text-[10px]">Clear</button>
+      </div>
+      <div id="probe-body" class="font-mono text-[10px] text-slate-200 space-y-0.5"></div>
+    </div>
+
+    <!-- Active Colorbar Legend (shown in Elev ASL / HAG mode) -->
+    <div id="colorbar-card" class="hidden glass-hud px-3 py-2 rounded-xl space-y-1 min-w-[220px]">
+      <div class="flex justify-between text-[10px] text-slate-300 font-medium">
+        <span id="colorbar-title">Elevation (ASL)</span>
+        <span id="colorbar-unit" class="text-slate-400">meters</span>
+      </div>
+      <div id="colorbar-gradient" class="h-2 w-full rounded-full colorbar-elev"></div>
+      <div class="flex justify-between text-[10px] font-mono text-slate-400">
+        <span id="colorbar-min">0.0 m</span>
+        <span id="colorbar-mid">50.0 m</span>
+        <span id="colorbar-max">100.0 m</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Mobile FAB -->
+  <button id="btn-toggle-drawer" class="hud-element md:hidden absolute safe-bottom right-4 z-30 w-11 h-11 glass-hud rounded-full flex items-center justify-center text-emerald-400 text-sm shadow-xl focus:outline-none">
+    <i id="fab-icon" class="fa-solid fa-sliders"></i>
+  </button>
+
+  <!-- Floating Controls Panel / Drawer -->
+  <aside id="controls-drawer" class="hud-element fixed md:absolute safe-top right-0 md:right-4 z-20 w-full md:w-[348px] max-h-[78vh] md:max-h-[calc(100vh-2rem)] glass-hud md:rounded-2xl rounded-t-3xl p-4 flex flex-col gap-3 overflow-y-auto transition-transform duration-300 translate-y-full md:translate-y-0 bottom-0 md:bottom-auto">
+    <div class="md:hidden w-10 h-1 bg-slate-600 rounded-full mx-auto -mt-1 mb-1"></div>
+
+    <!-- Header -->
+    <div class="flex items-center justify-between border-b border-slate-800 pb-2">
+      <div class="flex items-center gap-2">
+        <i id="panel-icon" class="fa-solid fa-cube text-emerald-400 text-sm"></i>
+        <h2 id="panel-title" class="font-semibold text-xs tracking-wide uppercase text-slate-100">3D Point Cloud Controls</h2>
+      </div>
+      <div class="flex items-center gap-2.5">
+        <button id="btn-recenter" class="text-[11px] text-sky-400 hover:underline font-medium">Reset View</button>
+        <button id="btn-close-drawer" class="md:hidden text-slate-400 hover:text-white pl-1">
+          <i class="fa-solid fa-xmark text-sm"></i>
+        </button>
+      </div>
+    </div>
+
+    <!-- ==================== 3D POINT CLOUD CONTROLS ==================== -->
+    <div id="pcd-controls-group" class="space-y-3 text-xs">
+
+      <!-- Canopy & Land-Cover Summary Bar -->
+      <div class="bg-slate-900/60 p-2.5 rounded-xl border border-slate-800/90 space-y-1.5">
+        <div class="flex justify-between items-center text-[10px] text-slate-400">
+          <span class="uppercase tracking-wider font-medium">Land Cover Breakdown</span>
+          <span id="area-extent-label" class="font-mono text-slate-300">-- × -- m</span>
+        </div>
+        <div id="coverage-bar" class="h-2 w-full rounded-full overflow-hidden flex bg-slate-800"></div>
+        <div id="coverage-legend" class="flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-slate-300 font-mono"></div>
+      </div>
+
+      <!-- Color Mode Selector -->
+      <div class="space-y-1.5">
+        <div class="flex justify-between items-center text-[11px] text-slate-400">
+          <span class="font-medium uppercase tracking-wider text-[10px]">Color Mode</span>
+          <span id="active-color-label" class="text-emerald-300 font-mono text-[10px]">True RGB</span>
+        </div>
+        <div class="grid grid-cols-4 gap-1 rounded-xl border border-slate-800 bg-slate-900/70 p-1">
+          <button data-color-mode="rgb" class="color-mode-btn px-1.5 py-1.5 rounded-lg text-[10px] bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-semibold transition">True RGB</button>
+          <button data-color-mode="class" class="color-mode-btn px-1.5 py-1.5 rounded-lg text-[10px] text-slate-400 hover:text-slate-200 font-medium transition">Class</button>
+          <button data-color-mode="elev" class="color-mode-btn px-1.5 py-1.5 rounded-lg text-[10px] text-slate-400 hover:text-slate-200 font-medium transition">Elev ASL</button>
+          <button data-color-mode="hag" class="color-mode-btn px-1.5 py-1.5 rounded-lg text-[10px] text-slate-400 hover:text-slate-200 font-medium transition">HAG</button>
+        </div>
+      </div>
+
+      <!-- Classification Filter -->
+      <div class="space-y-2 bg-slate-900/50 p-2.5 rounded-xl border border-slate-800/90">
+        <div class="flex items-center justify-between">
+          <span class="font-medium uppercase tracking-wider text-[10px] text-slate-300 flex items-center gap-1.5">
+            <i class="fa-solid fa-tags text-emerald-400"></i> Classification Filter
+          </span>
+          <div class="flex gap-1">
+            <button id="btn-cls-all" class="px-1.5 py-0.5 rounded text-[10px] bg-slate-800 hover:bg-slate-700 text-sky-300">All</button>
+            <button id="btn-cls-tea" class="px-1.5 py-0.5 rounded text-[10px] bg-slate-800 hover:bg-slate-700 text-emerald-300">Tea</button>
+            <button id="btn-cls-trees" class="px-1.5 py-0.5 rounded text-[10px] bg-slate-800 hover:bg-slate-700 text-teal-300">Trees</button>
+          </div>
+        </div>
+        <div id="class-filter-list" class="space-y-1 text-[11px]"></div>
+      </div>
+
+      <!-- Elevation / HAG Filter -->
+      <div class="space-y-2 bg-slate-900/50 p-2.5 rounded-xl border border-slate-800/90">
+        <div class="flex items-center justify-between">
+          <span class="font-medium uppercase tracking-wider text-[10px] text-slate-300 flex items-center gap-1.5">
+            <i class="fa-solid fa-mountain text-sky-400"></i> Elevation Filter
+          </span>
+          <div class="inline-flex rounded-md border border-slate-700 bg-slate-800/90 p-0.5 text-[10px]">
+            <button id="btn-elev-mode-asl" class="px-1.5 py-0.5 rounded bg-sky-500/25 text-sky-300 font-medium">ASL (m)</button>
+            <button id="btn-elev-mode-hag" class="px-1.5 py-0.5 rounded text-slate-400 hover:text-slate-200 font-medium">HAG (m)</button>
+          </div>
+        </div>
+
+        <div class="flex justify-between text-[11px] font-mono text-sky-300">
+          <span id="elev-min-label">0.0 m</span>
+          <span id="elev-max-label">100.0 m</span>
+        </div>
+
+        <div class="dual-slider">
+          <div class="dual-slider-track"></div>
+          <div id="elev-slider-fill" class="dual-slider-fill" style="left:0%; width:100%;"></div>
+          <input type="range" id="elev-min-slider" min="0" max="1000" value="0" />
+          <input type="range" id="elev-max-slider" min="0" max="1000" value="1000" />
+        </div>
+
+        <div class="flex justify-between items-center text-[10px] text-slate-400">
+          <span id="visible-points-label">Visible: --</span>
+          <button id="btn-reset-elev" class="text-sky-400 hover:underline">Reset Range</button>
+        </div>
+      </div>
+
+      <!-- Cross-Section Profile Slicer -->
+      <div class="space-y-2 bg-slate-900/50 p-2.5 rounded-xl border border-slate-800/90">
+        <div class="flex items-center justify-between">
+          <label class="flex items-center gap-2 cursor-pointer text-[10px] uppercase tracking-wider font-medium text-slate-300">
+            <input type="checkbox" id="toggle-slice" class="accent-purple-400 w-3.5 h-3.5 cursor-pointer" />
+            <span>Cross-Section Slicer</span>
+          </label>
+          <select id="slice-axis" class="bg-slate-800 text-slate-200 border border-slate-700 rounded px-1.5 py-0.5 text-[10px] outline-none">
+            <option value="x">East-West (X)</option>
+            <option value="y">North-South (Y)</option>
+          </select>
+        </div>
+        <div id="slice-controls" class="hidden space-y-1.5">
+          <div class="flex justify-between text-[10px] text-slate-400">
+            <span>Position</span>
+            <span id="slice-pos-label" class="font-mono text-purple-300">0.0 m</span>
+          </div>
+          <input type="range" id="slice-pos-slider" min="-100" max="100" step="0.5" value="0" class="w-full single-range cursor-pointer" />
+          <div class="flex justify-between text-[10px] text-slate-400">
+            <span>Slice Thickness</span>
+            <span id="slice-width-label" class="font-mono text-purple-300">8.0 m</span>
+          </div>
+          <input type="range" id="slice-width-slider" min="1" max="50" step="0.5" value="8" class="w-full single-range cursor-pointer" />
+        </div>
+      </div>
+
+      <!-- Render Visuals (EDL Depth Shading, Point Size, Rotate, Background, Density, Presets) -->
+      <div class="space-y-2 pt-1 border-t border-slate-800">
+        <div class="flex items-center justify-between text-[11px]">
+          <label class="flex items-center gap-2 cursor-pointer text-slate-200">
+            <input type="checkbox" id="toggle-edl" checked class="accent-emerald-400 w-3.5 h-3.5 cursor-pointer" />
+            <span>Eye-Dome Depth Shading (EDL)</span>
+          </label>
+          <span id="label-edl-strength" class="font-mono text-[10px] text-emerald-300">0.7</span>
+        </div>
+        <input type="range" id="slider-edl" min="0.1" max="2.0" step="0.1" value="0.7" class="w-full single-range cursor-pointer" />
+
+        <div class="space-y-1">
+          <div class="flex justify-between text-slate-400 text-[11px]">
+            <span>Point Size</span>
+            <span id="label-pt-size" class="text-sky-300 font-mono">2.4 px</span>
+          </div>
+          <input type="range" id="slider-pt-size" min="0.5" max="8.0" step="0.1" value="2.4" class="w-full single-range cursor-pointer" />
+        </div>
+
+        <div class="grid grid-cols-2 gap-2 text-[11px]">
+          <label class="flex items-center gap-2 bg-slate-900/60 px-2.5 py-1.5 rounded-lg border border-slate-800 cursor-pointer">
+            <input type="checkbox" id="toggle-rotate" class="accent-sky-400 cursor-pointer" />
+            <span class="text-slate-200">Auto-Rotate</span>
+          </label>
+          <select id="bg-select" class="bg-slate-900/80 text-slate-200 border border-slate-700 rounded-lg px-2 py-1.5 text-[11px] outline-none">
+            <option value="dark">BG: GitHub Dark</option>
+            <option value="night">BG: Deep Night</option>
+            <option value="slate">BG: Slate Grey</option>
+            <option value="light">BG: Light</option>
+          </select>
+        </div>
+
+        <div class="flex items-center justify-between text-[11px]">
+          <span class="text-slate-400">Render Density</span>
+          <select id="density-select" class="bg-slate-900/80 text-slate-200 border border-slate-700 rounded-lg px-2 py-1 text-[11px] outline-none">
+            <option value="1">100% Full Quality</option>
+            <option value="2">50% Fast Mode</option>
+            <option value="4">25% Lite Mode</option>
+          </select>
+        </div>
+
+        <div class="grid grid-cols-3 gap-1.5 pt-0.5">
+          <button id="cam-oblique" class="py-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700 border border-slate-700 text-[11px] text-slate-200">3D Oblique</button>
+          <button id="cam-top" class="py-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700 border border-slate-700 text-[11px] text-slate-200">Top-Down</button>
+          <button id="cam-side" class="py-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700 border border-slate-700 text-[11px] text-slate-200">Side Slice</button>
+        </div>
+
+        <label class="w-full py-1.5 px-3 rounded-lg bg-slate-800/60 hover:bg-slate-800 border border-slate-700/80 text-[11px] text-slate-300 flex items-center justify-center gap-2 cursor-pointer transition">
+          <i class="fa-solid fa-folder-open text-emerald-400"></i>
+          <span>Open Local .laz / .las / .ply</span>
+          <input type="file" id="local-cloud-input" accept=".laz,.las,.ply" class="hidden" />
+        </label>
+      </div>
+    </div>
+
+    <!-- ==================== ORTHO GIS CONTROLS ==================== -->
+    <div id="ortho-controls-group" class="hidden space-y-3 text-xs">
+      <div class="flex items-center justify-between">
+        <span class="text-slate-200 font-medium flex items-center gap-1.5">
+          <i class="fa-solid fa-image text-emerald-400"></i> Tea Garden Orthomosaic
+        </span>
+        <input type="checkbox" id="toggle-ortho" checked class="accent-emerald-400 w-4 h-4 cursor-pointer" />
+      </div>
+
+      <div class="flex items-center justify-between text-[11px]">
+        <span class="text-slate-400">Basemap</span>
+        <select id="basemap-select" class="bg-slate-900/80 text-slate-200 border border-slate-700 rounded-lg px-2 py-1 text-[11px] outline-none">
+          <option value="satellite">Satellite Imagery</option>
+          <option value="osm">OpenStreetMap</option>
+          <option value="dark">Dark Canvas</option>
+        </select>
+      </div>
+
+      <div class="flex items-center justify-between bg-slate-900/60 p-2 rounded-lg border border-slate-800">
+        <span class="text-slate-400 text-[11px]">Trim Black Border (JPEG Fallback)</span>
+        <input type="checkbox" id="toggle-transparent-black" class="accent-sky-400 w-3.5 h-3.5 cursor-pointer" />
+      </div>
+
+      <div class="space-y-1">
+        <div class="flex justify-between text-slate-400 text-[11px]">
+          <span>Opacity</span>
+          <span id="label-opacity" class="text-sky-300 font-mono">100%</span>
+        </div>
+        <input type="range" id="slider-opacity" min="0" max="100" value="100" class="w-full single-range cursor-pointer" />
+      </div>
+
+      <div class="space-y-1">
+        <div class="flex justify-between text-slate-400 text-[11px]">
+          <span>Brightness Boost</span>
+          <span id="label-bright" class="text-sky-300 font-mono">+10%</span>
+        </div>
+        <input type="range" id="slider-bright" min="0" max="80" value="10" class="w-full single-range cursor-pointer" />
+      </div>
+
+      <div class="space-y-1">
+        <div class="flex justify-between text-slate-400 text-[11px]">
+          <span>Contrast Boost</span>
+          <span id="label-contrast" class="text-sky-300 font-mono">+10%</span>
+        </div>
+        <input type="range" id="slider-contrast" min="0" max="80" value="10" class="w-full single-range cursor-pointer" />
+      </div>
+
+      <div id="ortho-info-box" class="text-[11px] text-slate-400 bg-slate-900/50 p-2.5 rounded-xl border border-slate-800 space-y-1">
+        <div><i class="fa-solid fa-circle-info text-sky-400 mr-1"></i> Streaming compressed PMTiles</div>
+        <div id="ortho-bounds-text" class="font-mono text-[10px] text-slate-300">Waiting for PMTiles header...</div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Bottom Loading Banner -->
+  <div id="loader-banner" class="hidden absolute bottom-6 left-1/2 -translate-x-1/2 z-40 glass-hud px-4 py-2 rounded-xl flex items-center gap-2.5 text-xs shadow-2xl max-w-[88vw] whitespace-nowrap">
+    <i class="fa-solid fa-circle-notch fa-spin text-emerald-400"></i>
+    <span id="loader-text" class="text-slate-200 truncate">Loading Point Cloud...</span>
+  </div>
+
+  <script src="./js/ortho-viewer.js"></script>
+  <script src="./js/cloud-viewer.js"></script>
+  <script src="./js/app.js"></script>
+</body>
+</html>
