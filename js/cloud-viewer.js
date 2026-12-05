@@ -438,14 +438,15 @@ window.TeaCloudViewer = (() => {
     setCameraPreset('oblique');
   }
 
-  function decodeLasArrays(lasData, alreadyCentered) {
+  function decodeLasArrays(lasData, alreadyCentered, step = 1, fixedMidZ = null) {
     const pos = lasData.attributes.POSITION.value;
-    const count = pos.length / 3;
+    const rawCount = pos.length / 3;
+    const count = Math.ceil(rawCount / step);
     const colorAttr = lasData.attributes.COLOR_0 ? lasData.attributes.COLOR_0.value : null;
     const clsAttr = lasData.attributes.classification ? lasData.attributes.classification.value : null;
 
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;
-    for (let i = 0; i < count; i++) {
+    for (let i = 0; i < rawCount; i += step) {
       const x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2];
       if (x < minX) minX = x; if (x > maxX) maxX = x;
       if (y < minY) minY = y; if (y > maxY) maxY = y;
@@ -454,7 +455,7 @@ window.TeaCloudViewer = (() => {
 
     const midX = alreadyCentered ? 0.0 : (minX + maxX) / 2.0;
     const midY = alreadyCentered ? 0.0 : (minY + maxY) / 2.0;
-    const midZ = (minZ + maxZ) / 2.0;
+    const midZ = fixedMidZ !== null ? fixedMidZ : (minZ + maxZ) / 2.0;
 
     const isGeo = !alreadyCentered && Math.abs(midX) <= 180.0 && Math.abs(midY) <= 90.0 && (maxX - minX) < 2.0 && (maxY - minY) < 2.0 && (Math.abs(midX) > 1.0 || Math.abs(midY) > 1.0);
     const mLon = isGeo ? 111320.0 * Math.cos((midY * Math.PI) / 180.0) : 1.0;
@@ -467,32 +468,34 @@ window.TeaCloudViewer = (() => {
     const lx = new Float32Array(count);
     const ly = new Float32Array(count);
 
-    for (let i = 0; i < count; i++) {
+    let dst = 0;
+    for (let i = 0; i < rawCount; i += step) {
       const mx = (pos[i * 3] - midX) * mLon;
       const my = (pos[i * 3 + 1] - midY) * mLat;
       const mz = pos[i * 3 + 2];
 
-      lx[i] = mx;
-      ly[i] = my;
-      positions[i * 3] = mx;
-      positions[i * 3 + 1] = mz - midZ;
-      positions[i * 3 + 2] = -my;
-      elevs[i] = mz;
+      lx[dst] = mx;
+      ly[dst] = my;
+      positions[dst * 3] = mx;
+      positions[dst * 3 + 1] = mz - midZ;
+      positions[dst * 3 + 2] = -my;
+      elevs[dst] = mz;
 
       if (colorAttr) {
-        colors[i * 3] = colorAttr[i * 4] / 255.0;
-        colors[i * 3 + 1] = colorAttr[i * 4 + 1] / 255.0;
-        colors[i * 3 + 2] = colorAttr[i * 4 + 2] / 255.0;
+        colors[dst * 3] = colorAttr[i * 4] / 255.0;
+        colors[dst * 3 + 1] = colorAttr[i * 4 + 1] / 255.0;
+        colors[dst * 3 + 2] = colorAttr[i * 4 + 2] / 255.0;
       } else {
-        colors[i * 3] = 0.34;
-        colors[i * 3 + 1] = 0.65;
-        colors[i * 3 + 2] = 0.99;
+        colors[dst * 3] = 0.34;
+        colors[dst * 3 + 1] = 0.65;
+        colors[dst * 3 + 2] = 0.99;
       }
 
-      classes[i] = clsAttr ? (clsAttr[i] & 0x1f) : 1;
+      classes[dst] = clsAttr ? (clsAttr[i] & 0x1f) : 1;
+      dst++;
     }
 
-    return { positions, colors, classes, elevs, lx, ly, minZ, maxZ, count };
+    return { positions, colors, classes, elevs, lx, ly, minZ, maxZ, count: dst };
   }
 
   function mergePointParts(parts) {
@@ -534,10 +537,18 @@ window.TeaCloudViewer = (() => {
     return { positions, colors, classes, elevs, elevMin, elevMax, count: total, ...hagInfo };
   }
 
-  async function loadLazFiles(urls, alreadyCentered = false) {
+  async function loadLazFiles(urls, alreadyCentered = false, manifest = null) {
     const banner = document.getElementById('loader-banner');
     const bannerText = document.getElementById('loader-text');
     banner.classList.remove('hidden');
+
+    const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || window.innerWidth < 768;
+    const maxBudget = isMobile ? 2000000 : 5500000;
+    const totalDeclared = manifest?.pointCount || 0;
+    const step = totalDeclared > maxBudget ? Math.ceil(totalDeclared / maxBudget) : 1;
+    const fixedMidZ = manifest?.extentMeters
+      ? 0.5 * (manifest.extentMeters.elevMin + manifest.extentMeters.elevMax)
+      : null;
 
     const parts = [];
     for (let idx = 0; idx < urls.length; idx++) {
@@ -551,7 +562,7 @@ window.TeaCloudViewer = (() => {
         ? `Decompressing LAZ chunk ${idx + 1}/${urls.length}...`
         : 'Decompressing LAZ point cloud...';
       const lasData = await loaders.load(buf, loaders.LASLoader);
-      parts.push(decodeLasArrays(lasData, alreadyCentered));
+      parts.push(decodeLasArrays(lasData, alreadyCentered, step, fixedMidZ));
     }
 
     bannerText.innerText = 'Building EDL depth shaders & canopy index...';
@@ -1104,7 +1115,7 @@ window.TeaCloudViewer = (() => {
     try {
       if (manifest?.files?.length) {
         const urls = manifest.files.map((f) => new URL(f, window.location.href).href);
-        await loadLazFiles(urls, !!manifest.localCentered);
+        await loadLazFiles(urls, !!manifest.localCentered, manifest);
         return;
       }
 
