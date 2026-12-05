@@ -25,8 +25,8 @@ window.TeaCloudViewer = (() => {
   let isActive = true;
   let sceneRadius = 150;
 
-  // Eye-Dome Lighting (EDL) post-processing pipeline
-  let edlEnabled = true;
+  // Eye-Dome Lighting (EDL) post-processing pipeline (disabled by default for pure True RGB & 60 FPS)
+  let edlEnabled = false;
   let edlSupported = false;
   let edlTarget = null;
   let edlScene = null;
@@ -50,7 +50,6 @@ window.TeaCloudViewer = (() => {
     attribute float aClass;
     attribute float aElevation;
     attribute float aHag;
-    attribute float aPointId;
 
     uniform float uPointSize;
     uniform float uSceneScale;
@@ -61,7 +60,6 @@ window.TeaCloudViewer = (() => {
     uniform float uElevMin;
     uniform float uElevMax;
     uniform float uHagMax;
-    uniform float uDensityStep;
     uniform float uSliceEnabled;
     uniform float uSliceAxis;     // 0=X, 1=Z(North-South)
     uniform float uSliceCenter;
@@ -114,12 +112,11 @@ window.TeaCloudViewer = (() => {
       float clsOk = checkClassVisible(aClass);
       float metric = (uElevMode < 0.5) ? aElevation : aHag;
       float elevOk = (metric >= uFilterMin && metric <= uFilterMax) ? 1.0 : 0.0;
-      float densityOk = (mod(aPointId, uDensityStep) < 0.5) ? 1.0 : 0.0;
 
       float sliceCoord = (uSliceAxis < 0.5) ? position.x : -position.z;
       float sliceOk = (uSliceEnabled < 0.5 || abs(sliceCoord - uSliceCenter) <= uSliceHalfWidth) ? 1.0 : 0.0;
 
-      vVisible = clsOk * elevOk * densityOk * sliceOk;
+      vVisible = clsOk * elevOk * sliceOk;
       if (vVisible < 0.5) {
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
         gl_PointSize = 0.0;
@@ -140,7 +137,7 @@ window.TeaCloudViewer = (() => {
 
       vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
       gl_Position = projectionMatrix * mvPosition;
-      gl_PointSize = clamp(uPointSize * (uSceneScale / max(-mvPosition.z, 0.25)), 1.0, 24.0);
+      gl_PointSize = clamp(uPointSize * (uSceneScale / max(-mvPosition.z, 0.25)), 1.0, 20.0);
     }
   `;
 
@@ -198,8 +195,8 @@ window.TeaCloudViewer = (() => {
       sum += max(0.0, centerLogD - log2(max(linearizeDepth(texture2D(tDepth, vUv + vec2( texel.x, -texel.y)).r), 0.001)));
       sum += max(0.0, centerLogD - log2(max(linearizeDepth(texture2D(tDepth, vUv + vec2(-texel.x, -texel.y)).r), 0.001)));
 
-      float shade = exp(-sum * uEdlStrength * 14.0);
-      gl_FragColor = vec4(col.rgb * clamp(shade, 0.32, 1.0), col.a);
+      float shade = exp(-sum * uEdlStrength * 3.0);
+      gl_FragColor = vec4(col.rgb * clamp(shade, 0.72, 1.0), col.a);
     }
   `;
 
@@ -230,7 +227,7 @@ window.TeaCloudViewer = (() => {
         tDiffuse: { value: edlTarget.texture },
         tDepth: { value: edlTarget.depthTexture },
         uResolution: { value: new THREE.Vector2(rw, rh) },
-        uEdlStrength: { value: 0.7 },
+        uEdlStrength: { value: 0.4 },
         uNear: { value: camera.near },
         uFar: { value: camera.far },
       },
@@ -244,9 +241,9 @@ window.TeaCloudViewer = (() => {
     scene.background = new THREE.Color(BG_COLORS.dark);
 
     camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.1, 25000);
-    renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
     renderer.setSize(window.innerWidth, window.innerHeight);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
     container.appendChild(renderer.domElement);
 
     controls = new THREE.OrbitControls(camera, renderer.domElement);
@@ -369,20 +366,17 @@ window.TeaCloudViewer = (() => {
     }
 
     const { positions, colors, classes, elevs, hags, elevMin, elevMax, hagMin, hagMax, count, minX, maxX, minY, maxY } = merged;
-    const ids = new Float32Array(count);
-    for (let i = 0; i < count; i++) ids[i] = i;
 
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    geometry.setAttribute('aClass', new THREE.BufferAttribute(classes, 1));
+    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3, true));
+    geometry.setAttribute('aClass', new THREE.BufferAttribute(classes, 1, false));
     geometry.setAttribute('aElevation', new THREE.BufferAttribute(elevs, 1));
     geometry.setAttribute('aHag', new THREE.BufferAttribute(hags, 1));
-    geometry.setAttribute('aPointId', new THREE.BufferAttribute(ids, 1));
     geometry.computeBoundingSphere();
 
     sceneRadius = geometry.boundingSphere ? Math.max(geometry.boundingSphere.radius, 10.0) : 100.0;
-    const initialSize = parseFloat(document.getElementById('slider-pt-size').value) || 2.4;
+    const initialSize = parseFloat(document.getElementById('slider-pt-size').value) || 1.8;
 
     shaderMaterial = new THREE.ShaderMaterial({
       vertexShader: VERTEX_SHADER,
@@ -398,7 +392,6 @@ window.TeaCloudViewer = (() => {
         uElevMin: { value: elevMin },
         uElevMax: { value: elevMax },
         uHagMax: { value: Math.max(hagMax, 2.0) },
-        uDensityStep: { value: parseFloat(document.getElementById('density-select').value) || 1.0 },
         uSliceEnabled: { value: 0.0 },
         uSliceAxis: { value: 0.0 },
         uSliceCenter: { value: 0.0 },
@@ -410,6 +403,9 @@ window.TeaCloudViewer = (() => {
 
     pointsMesh = new THREE.Points(geometry, shaderMaterial);
     scene.add(pointsMesh);
+
+    const step = parseInt(document.getElementById('density-select').value, 10) || 1;
+    geometry.setDrawRange(0, Math.max(1, Math.floor(count / step)));
 
     const classCounts = { 1: 0, 2: 0, 3: 0, 5: 0, 6: 0, other: 0 };
     for (let i = 0; i < count; i++) {
@@ -462,8 +458,8 @@ window.TeaCloudViewer = (() => {
     const mLat = isGeo ? 110540.0 : 1.0;
 
     const positions = new Float32Array(count * 3);
-    const colors = new Float32Array(count * 3);
-    const classes = new Float32Array(count);
+    const colors = new Uint8Array(count * 3);
+    const classes = new Uint8Array(count);
     const elevs = new Float32Array(count);
     const lx = new Float32Array(count);
     const ly = new Float32Array(count);
@@ -482,13 +478,13 @@ window.TeaCloudViewer = (() => {
       elevs[dst] = mz;
 
       if (colorAttr) {
-        colors[dst * 3] = colorAttr[i * 4] / 255.0;
-        colors[dst * 3 + 1] = colorAttr[i * 4 + 1] / 255.0;
-        colors[dst * 3 + 2] = colorAttr[i * 4 + 2] / 255.0;
+        colors[dst * 3] = colorAttr[i * 4];
+        colors[dst * 3 + 1] = colorAttr[i * 4 + 1];
+        colors[dst * 3 + 2] = colorAttr[i * 4 + 2];
       } else {
-        colors[dst * 3] = 0.34;
-        colors[dst * 3 + 1] = 0.65;
-        colors[dst * 3 + 2] = 0.99;
+        colors[dst * 3] = 87;
+        colors[dst * 3 + 1] = 166;
+        colors[dst * 3 + 2] = 252;
       }
 
       classes[dst] = clsAttr ? (clsAttr[i] & 0x1f) : 1;
@@ -516,8 +512,8 @@ window.TeaCloudViewer = (() => {
     }
 
     const positions = new Float32Array(total * 3);
-    const colors = new Float32Array(total * 3);
-    const classes = new Float32Array(total);
+    const colors = new Uint8Array(total * 3);
+    const classes = new Uint8Array(total);
     const elevs = new Float32Array(total);
     const lx = new Float32Array(total);
     const ly = new Float32Array(total);
@@ -543,7 +539,7 @@ window.TeaCloudViewer = (() => {
     banner.classList.remove('hidden');
 
     const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || window.innerWidth < 768;
-    const maxBudget = isMobile ? 2000000 : 5500000;
+    const maxBudget = isMobile ? 1500000 : 3500000;
     const totalDeclared = manifest?.pointCount || 0;
     const step = totalDeclared > maxBudget ? Math.ceil(totalDeclared / maxBudget) : 1;
     const fixedMidZ = manifest?.extentMeters
@@ -580,8 +576,14 @@ window.TeaCloudViewer = (() => {
     const pos = geom.attributes.position.array;
     const count = pos.length / 3;
     const hasColors = !!geom.attributes.color;
-    const colors = hasColors ? new Float32Array(geom.attributes.color.array) : new Float32Array(count * 3).fill(0.5);
-    const classes = new Float32Array(count).fill(1);
+    const colors = new Uint8Array(count * 3);
+    if (hasColors) {
+      const srcCol = geom.attributes.color.array;
+      for (let i = 0; i < count * 3; i++) colors[i] = Math.min(255, Math.max(0, Math.round(srcCol[i] * 255)));
+    } else {
+      colors.fill(128);
+    }
+    const classes = new Uint8Array(count).fill(1);
     const elevs = new Float32Array(count);
     const lx = new Float32Array(count);
     const ly = new Float32Array(count);
@@ -786,13 +788,14 @@ window.TeaCloudViewer = (() => {
     const vMin = vMinOpt ?? lo + filterMinNorm * span - 0.001;
     const vMax = vMaxOpt ?? lo + filterMaxNorm * span + 0.001;
     const step = parseInt(document.getElementById('density-select').value, 10) || 1;
+    const limit = Math.max(1, Math.floor(rawData.count / step));
 
     let visible = 0;
-    for (let i = 0; i < rawData.count; i += step) {
+    for (let i = 0; i < limit; i++) {
       if (isPointVisible(i, vMin, vMax)) visible++;
     }
     document.getElementById('visible-points-label').innerText =
-      `Visible: ${visible.toLocaleString()} / ${rawData.count.toLocaleString()}`;
+      `Visible: ${visible.toLocaleString()} / ${limit.toLocaleString()}`;
     document.getElementById('status-text').innerText = `${visible.toLocaleString()} pts`;
   }
 
@@ -866,9 +869,9 @@ window.TeaCloudViewer = (() => {
       sphere.position.copy(p);
       measureGroup.add(sphere);
 
-      const r = Math.round(rawData.colors[idx * 3] * 255);
-      const g = Math.round(rawData.colors[idx * 3 + 1] * 255);
-      const b = Math.round(rawData.colors[idx * 3 + 2] * 255);
+      const r = rawData.colors[idx * 3];
+      const g = rawData.colors[idx * 3 + 1];
+      const b = rawData.colors[idx * 3 + 2];
 
       title.innerText = 'Point Inspector';
       body.innerHTML = `
@@ -1083,7 +1086,10 @@ window.TeaCloudViewer = (() => {
       if (scene) scene.background.setHex(hex);
     });
     document.getElementById('density-select').addEventListener('change', (e) => {
-      if (shaderMaterial) shaderMaterial.uniforms.uDensityStep.value = parseFloat(e.target.value);
+      const step = parseInt(e.target.value, 10) || 1;
+      if (pointsMesh && rawData) {
+        pointsMesh.geometry.setDrawRange(0, Math.max(1, Math.floor(rawData.count / step)));
+      }
       updateVisibleStats();
     });
     document.getElementById('cam-oblique').addEventListener('click', () => setCameraPreset('oblique'));
