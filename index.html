@@ -326,6 +326,61 @@
         </div>
       </div>
 
+      <!-- Drone Spraying Simulation (Boundary & Empty_Patch GeoJSON) -->
+      <div class="space-y-2 bg-slate-900/60 p-2.5 rounded-xl border border-cyan-500/25">
+        <div class="flex items-center justify-between">
+          <span class="font-medium uppercase tracking-wider text-[10px] text-cyan-300 flex items-center gap-1.5">
+            <i class="fa-solid fa-helicopter text-cyan-400"></i> Drone Spray Simulation
+          </span>
+          <span id="sim-nozzle-badge" class="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-slate-700 text-slate-300">READY</span>
+        </div>
+
+        <div class="grid grid-cols-2 gap-1.5">
+          <button id="btn-sim-play" class="py-1.5 px-2 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-300 font-semibold text-[11px] flex items-center justify-center gap-1.5 transition">
+            <i class="fa-solid fa-play"></i><span>Start Spray</span>
+          </button>
+          <button id="btn-sim-reset" class="py-1.5 px-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 font-medium text-[11px] flex items-center justify-center gap-1.5 transition">
+            <i class="fa-solid fa-rotate-left"></i><span>Reset</span>
+          </button>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2 text-[10px] text-slate-300">
+          <label class="flex items-center gap-1.5 cursor-pointer">
+            <input type="checkbox" id="toggle-boundary" checked class="accent-cyan-400 w-3.5 h-3.5 cursor-pointer" />
+            <span>Show Boundary</span>
+          </label>
+          <label class="flex items-center gap-1.5 cursor-pointer">
+            <input type="checkbox" id="toggle-follow-drone" class="accent-cyan-400 w-3.5 h-3.5 cursor-pointer" />
+            <span>Follow Drone</span>
+          </label>
+        </div>
+
+        <div class="grid grid-cols-2 gap-x-2.5 gap-y-1.5 text-[10px] text-slate-400">
+          <div>
+            <div class="flex justify-between"><span>Swath</span><span id="label-swath" class="text-cyan-300 font-mono">5.0 m</span></div>
+            <input type="range" id="slider-swath" min="3.0" max="10.0" step="0.5" value="5.0" class="w-full single-range cursor-pointer" />
+          </div>
+          <div>
+            <div class="flex justify-between"><span>Alt AGL</span><span id="label-alt" class="text-cyan-300 font-mono">3.5 m</span></div>
+            <input type="range" id="slider-alt" min="2.0" max="8.0" step="0.5" value="3.5" class="w-full single-range cursor-pointer" />
+          </div>
+          <div>
+            <div class="flex justify-between"><span>Heading</span><span id="label-heading" class="text-cyan-300 font-mono">12°</span></div>
+            <input type="range" id="slider-heading" min="0" max="175" step="5" value="12" class="w-full single-range cursor-pointer" />
+          </div>
+          <div>
+            <div class="flex justify-between"><span>Speed</span><span id="label-sim-speed" class="text-cyan-300 font-mono">1.5x</span></div>
+            <input type="range" id="slider-sim-speed" min="0.5" max="4.0" step="0.5" value="1.5" class="w-full single-range cursor-pointer" />
+          </div>
+        </div>
+
+        <div class="pt-1 border-t border-slate-800/80 grid grid-cols-3 gap-1 text-[10px] font-mono">
+          <div><span class="text-slate-500 block text-[9px]">AREA</span><span id="sim-area-label" class="text-slate-200">-- ha</span></div>
+          <div><span class="text-slate-500 block text-[9px]">COVERAGE</span><span id="sim-coverage-label" class="text-emerald-300">0.0%</span></div>
+          <div><span class="text-slate-500 block text-[9px]">SPRAY USED</span><span id="sim-tank-label" class="text-cyan-300">0.0 L</span></div>
+        </div>
+      </div>
+
       <!-- Render Visuals (EDL Depth Shading, Point Size, Rotate, Background, Density, Presets) -->
       <div class="space-y-2 pt-1 border-t border-slate-800">
         <div class="flex items-center justify-between text-[11px]">
@@ -400,6 +455,11 @@
       </div>
 
       <div class="flex items-center justify-between bg-slate-900/60 p-2 rounded-lg border border-slate-800">
+        <span class="text-slate-400 text-[11px]">Boundary &amp; No-Spray Zones</span>
+        <input type="checkbox" id="toggle-ortho-boundary" checked class="accent-cyan-400 w-3.5 h-3.5 cursor-pointer" />
+      </div>
+
+      <div class="flex items-center justify-between bg-slate-900/60 p-2 rounded-lg border border-slate-800">
         <span class="text-slate-400 text-[11px]">Trim Black Border (JPEG Fallback)</span>
         <input type="checkbox" id="toggle-transparent-black" class="accent-sky-400 w-3.5 h-3.5 cursor-pointer" />
       </div>
@@ -443,6 +503,7 @@
 
   <script src="./js/ortho-viewer.js"></script>
   <script src="./js/cloud-viewer.js"></script>
+  <script src="./js/drone-sim.js"></script>
   <script src="./js/app.js"></script>
 </body>
 </html>
