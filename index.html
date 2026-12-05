@@ -300,32 +300,6 @@
         </div>
       </div>
 
-      <!-- Cross-Section Profile Slicer -->
-      <div class="space-y-2 bg-slate-900/50 p-2.5 rounded-xl border border-slate-800/90">
-        <div class="flex items-center justify-between">
-          <label class="flex items-center gap-2 cursor-pointer text-[10px] uppercase tracking-wider font-medium text-slate-300">
-            <input type="checkbox" id="toggle-slice" class="accent-purple-400 w-3.5 h-3.5 cursor-pointer" />
-            <span>Cross-Section Slicer</span>
-          </label>
-          <select id="slice-axis" class="bg-slate-800 text-slate-200 border border-slate-700 rounded px-1.5 py-0.5 text-[10px] outline-none">
-            <option value="x">East-West (X)</option>
-            <option value="y">North-South (Y)</option>
-          </select>
-        </div>
-        <div id="slice-controls" class="hidden space-y-1.5">
-          <div class="flex justify-between text-[10px] text-slate-400">
-            <span>Position</span>
-            <span id="slice-pos-label" class="font-mono text-purple-300">0.0 m</span>
-          </div>
-          <input type="range" id="slice-pos-slider" min="-100" max="100" step="0.5" value="0" class="w-full single-range cursor-pointer" />
-          <div class="flex justify-between text-[10px] text-slate-400">
-            <span>Slice Thickness</span>
-            <span id="slice-width-label" class="font-mono text-purple-300">8.0 m</span>
-          </div>
-          <input type="range" id="slice-width-slider" min="1" max="50" step="0.5" value="8" class="w-full single-range cursor-pointer" />
-        </div>
-      </div>
-
       <!-- Drone Spraying Simulation (Boundary & Empty_Patch GeoJSON) -->
       <div class="space-y-2 bg-slate-900/60 p-2.5 rounded-xl border border-cyan-500/25">
         <div class="flex items-center justify-between">
@@ -333,6 +307,10 @@
             <i class="fa-solid fa-helicopter text-cyan-400"></i> Drone Spray Simulation
           </span>
           <span id="sim-nozzle-badge" class="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-slate-700 text-slate-300">READY</span>
+        </div>
+
+        <div id="sim-clearance-hint" class="text-[10px] text-teal-200 bg-teal-500/10 border border-teal-500/25 rounded-lg px-2 py-1">
+          Analyzing canopy clearance...
         </div>
 
         <div class="grid grid-cols-2 gap-1.5">
@@ -344,10 +322,18 @@
           </button>
         </div>
 
-        <div class="grid grid-cols-2 gap-2 text-[10px] text-slate-300">
+        <div class="grid grid-cols-2 gap-x-2 gap-y-1 text-[10px] text-slate-300">
           <label class="flex items-center gap-1.5 cursor-pointer">
             <input type="checkbox" id="toggle-boundary" checked class="accent-cyan-400 w-3.5 h-3.5 cursor-pointer" />
             <span>Show Boundary</span>
+          </label>
+          <label class="flex items-center gap-1.5 cursor-pointer">
+            <input type="checkbox" id="toggle-drone-grid" checked class="accent-emerald-400 w-3.5 h-3.5 cursor-pointer" />
+            <span>Drone &amp; Grid</span>
+          </label>
+          <label class="flex items-center gap-1.5 cursor-pointer">
+            <input type="checkbox" id="toggle-clear-trees" checked class="accent-teal-400 w-3.5 h-3.5 cursor-pointer" />
+            <span>Auto-Clear Trees</span>
           </label>
           <label class="flex items-center gap-1.5 cursor-pointer">
             <input type="checkbox" id="toggle-follow-drone" class="accent-cyan-400 w-3.5 h-3.5 cursor-pointer" />
@@ -361,8 +347,8 @@
             <input type="range" id="slider-swath" min="3.0" max="10.0" step="0.5" value="5.0" class="w-full single-range cursor-pointer" />
           </div>
           <div>
-            <div class="flex justify-between"><span>Alt AGL</span><span id="label-alt" class="text-cyan-300 font-mono">3.5 m</span></div>
-            <input type="range" id="slider-alt" min="2.0" max="8.0" step="0.5" value="3.5" class="w-full single-range cursor-pointer" />
+            <div class="flex justify-between"><span>Base Alt</span><span id="label-alt" class="text-cyan-300 font-mono">4.0 m</span></div>
+            <input type="range" id="slider-alt" min="2.0" max="30.0" step="0.5" value="4.0" class="w-full single-range cursor-pointer" />
           </div>
           <div>
             <div class="flex justify-between"><span>Heading</span><span id="label-heading" class="text-cyan-300 font-mono">12°</span></div>
@@ -374,30 +360,22 @@
           </div>
         </div>
 
-        <div class="pt-1 border-t border-slate-800/80 grid grid-cols-3 gap-1 text-[10px] font-mono">
+        <div class="pt-1 border-t border-slate-800/80 grid grid-cols-4 gap-1 text-[10px] font-mono">
           <div><span class="text-slate-500 block text-[9px]">AREA</span><span id="sim-area-label" class="text-slate-200">-- ha</span></div>
-          <div><span class="text-slate-500 block text-[9px]">COVERAGE</span><span id="sim-coverage-label" class="text-emerald-300">0.0%</span></div>
-          <div><span class="text-slate-500 block text-[9px]">SPRAY USED</span><span id="sim-tank-label" class="text-cyan-300">0.0 L</span></div>
+          <div><span class="text-slate-500 block text-[9px]">FLY AGL</span><span id="sim-live-alt-label" class="text-teal-300">-- m</span></div>
+          <div><span class="text-slate-500 block text-[9px]">COVER</span><span id="sim-coverage-label" class="text-emerald-300">0.0%</span></div>
+          <div><span class="text-slate-500 block text-[9px]">SPRAY</span><span id="sim-tank-label" class="text-cyan-300">0.0 L</span></div>
         </div>
       </div>
 
-      <!-- Render Visuals (EDL Depth Shading, Point Size, Rotate, Background, Density, Presets) -->
+      <!-- Render Visuals (Point Size, Rotate, Background, Density, Camera Presets) -->
       <div class="space-y-2 pt-1 border-t border-slate-800">
-        <div class="flex items-center justify-between text-[11px]">
-          <label class="flex items-center gap-2 cursor-pointer text-slate-200">
-            <input type="checkbox" id="toggle-edl" class="accent-emerald-400 w-3.5 h-3.5 cursor-pointer" />
-            <span>Depth Contour Shading (EDL)</span>
-          </label>
-          <span id="label-edl-strength" class="font-mono text-[10px] text-emerald-300">0.4</span>
-        </div>
-        <input type="range" id="slider-edl" min="0.1" max="1.5" step="0.1" value="0.4" class="w-full single-range cursor-pointer" />
-
         <div class="space-y-1">
           <div class="flex justify-between text-slate-400 text-[11px]">
             <span>Point Size</span>
-            <span id="label-pt-size" class="text-sky-300 font-mono">1.8 px</span>
+            <span id="label-pt-size" class="text-sky-300 font-mono">1.5 px</span>
           </div>
-          <input type="range" id="slider-pt-size" min="0.5" max="6.0" step="0.1" value="1.8" class="w-full single-range cursor-pointer" />
+          <input type="range" id="slider-pt-size" min="0.5" max="6.0" step="0.1" value="1.5" class="w-full single-range cursor-pointer" />
         </div>
 
         <div class="grid grid-cols-2 gap-2 text-[11px]">
@@ -427,12 +405,6 @@
           <button id="cam-top" class="py-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700 border border-slate-700 text-[11px] text-slate-200">Top-Down</button>
           <button id="cam-side" class="py-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700 border border-slate-700 text-[11px] text-slate-200">Side Slice</button>
         </div>
-
-        <label class="w-full py-1.5 px-3 rounded-lg bg-slate-800/60 hover:bg-slate-800 border border-slate-700/80 text-[11px] text-slate-300 flex items-center justify-center gap-2 cursor-pointer transition">
-          <i class="fa-solid fa-folder-open text-emerald-400"></i>
-          <span>Open Local .laz / .las / .ply</span>
-          <input type="file" id="local-cloud-input" accept=".laz,.las,.ply" class="hidden" />
-        </label>
       </div>
     </div>
 
