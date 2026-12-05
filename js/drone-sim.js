@@ -299,10 +299,26 @@ window.TeaDroneSim = (() => {
       }
       if (resampled.length) resampled.push(resampled[0]);
 
+      let rawBaseYs = resampled.map(([lx, ly]) => sampleWorldY(lx, -ly).groundY + 0.15);
+      for (let pass = 0; pass < 4; pass++) {
+        const nextYs = new Array(rawBaseYs.length);
+        const m = rawBaseYs.length;
+        for (let i = 0; i < m; i++) {
+          let sum = 0, wSum = 0;
+          for (let k = -2; k <= 2; k++) {
+            const j = (i + k + m) % m;
+            const w = 3 - Math.abs(k);
+            sum += rawBaseYs[j] * w;
+            wSum += w;
+          }
+          nextYs[i] = sum / wSum;
+        }
+        rawBaseYs = nextYs;
+      }
+
       resampled.forEach(([lx, ly], idx) => {
         const wz = -ly;
-        const { groundY, canopyY } = sampleWorldY(lx, wz);
-        const baseY = Math.max(groundY, canopyY - 0.3) + 0.15;
+        const baseY = rawBaseYs[idx];
         pts.push(new THREE.Vector3(lx, baseY + 1.4, wz));
         wallVerts.push(lx, baseY, wz, lx, baseY + 1.4, wz);
         if (idx > 0) {
@@ -332,8 +348,8 @@ window.TeaDroneSim = (() => {
       for (let i = 0; i < ring.length - 1; i++) {
         const [lx, ly] = ring[i];
         const wz = -ly;
-        const { groundY, canopyY } = sampleWorldY(lx, wz);
-        const baseY = Math.max(groundY, canopyY - 0.3);
+        const { groundY } = sampleWorldY(lx, wz);
+        const baseY = groundY + 0.15;
         const post = new THREE.Mesh(
           new THREE.CylinderGeometry(0.18, 0.18, 2.2, 8),
           new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
@@ -410,6 +426,60 @@ window.TeaDroneSim = (() => {
     }
   }
 
+  function solvePlaneLS(ptsXZ, ys, mask) {
+    let sxx = 0, sxz = 0, sx = 0, szz = 0, sz = 0, n = 0;
+    let syx = 0, syz = 0, sy = 0;
+    for (let i = 0; i < ptsXZ.length; i++) {
+      if (mask && !mask[i]) continue;
+      const x = ptsXZ[i][0], z = ptsXZ[i][1], y = ys[i];
+      sxx += x * x; sxz += x * z; sx += x;
+      szz += z * z; sz += z; n++;
+      syx += y * x; syz += y * z; sy += y;
+    }
+    if (n < 3) {
+      const avg = ys.length ? ys.reduce((a, b) => a + b, 0) / ys.length : 0;
+      return { c0: avg, c1: 0, c2: 0 };
+    }
+    // Solve 3x3 symmetric system [n, sx, sz; sx, sxx, sxz; sz, sxz, szz] * [c0, c1, c2] = [sy, syx, syz]
+    const A = [
+      [n, sx, sz, sy],
+      [sx, sxx, sxz, syx],
+      [sz, sxz, szz, syz],
+    ];
+    for (let col = 0; col < 3; col++) {
+      let piv = col;
+      for (let r = col + 1; r < 3; r++) {
+        if (Math.abs(A[r][col]) > Math.abs(A[piv][col])) piv = r;
+      }
+      if (piv !== col) [A[col], A[piv]] = [A[piv], A[col]];
+      const diag = A[col][col];
+      if (Math.abs(diag) < 1e-9) {
+        const avg = sy / n;
+        return { c0: avg, c1: 0, c2: 0 };
+      }
+      for (let r = col + 1; r < 3; r++) {
+        const f = A[r][col] / diag;
+        for (let k = col; k < 4; k++) A[r][k] -= f * A[col][k];
+      }
+    }
+    const c2 = A[2][3] / A[2][2];
+    const c1 = (A[1][3] - A[1][2] * c2) / A[1][1];
+    const c0 = (A[0][3] - A[0][1] * c1 - A[0][2] * c2) / A[0][0];
+    return { c0, c1, c2 };
+  }
+
+  function fitRobustPlane(ptsXZ, ys) {
+    let plane = solvePlaneLS(ptsXZ, ys, null);
+    for (let iter = 0; iter < 2; iter++) {
+      const residuals = ptsXZ.map(([x, z], i) => Math.abs(ys[i] - (plane.c0 + plane.c1 * x + plane.c2 * z)));
+      const sorted = residuals.slice().sort((a, b) => a - b);
+      const thresh = Math.max(0.8, sorted[Math.floor(sorted.length * 0.78)] || 1.5);
+      const mask = residuals.map((r) => r <= thresh);
+      plane = solvePlaneLS(ptsXZ, ys, mask);
+    }
+    return plane;
+  }
+
   function rebuildFlightPathVisual(sampleWorldY) {
     if (pathLine) {
       droneSimGroup.remove(pathLine);
@@ -430,21 +500,33 @@ window.TeaDroneSim = (() => {
       ptsXZ.push([s.x1, -s.y1]);
     }
 
-    // Smooth elevation profile along the flight grid (5 passes of 5-tap blur) to eliminate any edge spikes
-    let ys = rawY.slice();
-    for (let pass = 0; pass < 5; pass++) {
-      const next = new Array(ys.length);
-      for (let i = 0; i < ys.length; i++) {
-        let sum = 0, wSum = 0;
-        for (let k = -3; k <= 3; k++) {
-          const j = Math.min(ys.length - 1, Math.max(0, i + k));
-          const w = 4 - Math.abs(k);
-          sum += ys[j] * w;
-          wSum += w;
+    const plane = fitRobustPlane(ptsXZ, rawY);
+    const usePlanar = !treesVisible || !autoClearTrees || altitudeAGL >= maxTreeHag + 1.5;
+
+    let ys;
+    if (usePlanar) {
+      // Strictly planar flight grid matched to the garden's robust terrain plane (eliminates edge spikes)
+      ys = ptsXZ.map(([x, z]) => plane.c0 + plane.c1 * x + plane.c2 * z);
+    } else {
+      const maxDev = Math.max(2.5, maxTreeHag + 2.5 - altitudeAGL);
+      ys = rawY.map((y, i) => {
+        const py = plane.c0 + plane.c1 * ptsXZ[i][0] + plane.c2 * ptsXZ[i][1];
+        return Math.min(Math.max(y, py - 1.5), py + maxDev);
+      });
+      for (let pass = 0; pass < 5; pass++) {
+        const next = new Array(ys.length);
+        for (let i = 0; i < ys.length; i++) {
+          let sum = 0, wSum = 0;
+          for (let k = -3; k <= 3; k++) {
+            const j = Math.min(ys.length - 1, Math.max(0, i + k));
+            const w = 4 - Math.abs(k);
+            sum += ys[j] * w;
+            wSum += w;
+          }
+          next[i] = sum / wSum;
         }
-        next[i] = sum / wSum;
+        ys = next;
       }
-      ys = next;
     }
 
     const sprayLinePts = [];

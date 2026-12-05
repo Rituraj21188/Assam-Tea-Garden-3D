@@ -329,22 +329,42 @@ window.TeaCloudViewer = (() => {
         }
       }
       const fallback = globalCnt > 0 ? globalSum / globalCnt : 0;
-      for (let pass = 0; pass < 6; pass++) {
+      // 24-pass flood-fill ensures boundary corners outside sparse ground cells inherit smooth local terrain
+      for (let pass = 0; pass < 24; pass++) {
+        let changed = false;
+        const prev = new Float32Array(groundGrid);
         for (let y = 0; y < ny; y++) {
           for (let x = 0; x < nx; x++) {
             const idx = y * nx + x;
-            if (!Number.isNaN(groundGrid[idx])) continue;
+            if (!Number.isNaN(prev[idx])) continue;
             let s = 0, c = 0;
-            if (x > 0 && !Number.isNaN(groundGrid[idx - 1])) { s += groundGrid[idx - 1]; c++; }
-            if (x + 1 < nx && !Number.isNaN(groundGrid[idx + 1])) { s += groundGrid[idx + 1]; c++; }
-            if (y > 0 && !Number.isNaN(groundGrid[idx - nx])) { s += groundGrid[idx - nx]; c++; }
-            if (y + 1 < ny && !Number.isNaN(groundGrid[idx + nx])) { s += groundGrid[idx + nx]; c++; }
-            if (c > 0) groundGrid[idx] = s / c;
+            if (x > 0 && !Number.isNaN(prev[idx - 1])) { s += prev[idx - 1]; c++; }
+            if (x + 1 < nx && !Number.isNaN(prev[idx + 1])) { s += prev[idx + 1]; c++; }
+            if (y > 0 && !Number.isNaN(prev[idx - nx])) { s += prev[idx - nx]; c++; }
+            if (y + 1 < ny && !Number.isNaN(prev[idx + nx])) { s += prev[idx + nx]; c++; }
+            if (c > 0) { groundGrid[idx] = s / c; changed = true; }
           }
         }
+        if (!changed) break;
       }
       for (let k = 0; k < nx * ny; k++) {
         if (Number.isNaN(groundGrid[k])) groundGrid[k] = fallback;
+      }
+      // 2-pass smooth groundGrid to remove single-cell ground outlier spikes
+      const gTmp = new Float32Array(groundGrid);
+      for (let pass = 0; pass < 2; pass++) {
+        for (let y = 0; y < ny; y++) {
+          for (let x = 0; x < nx; x++) {
+            const xl = Math.max(0, x - 1), xr = Math.min(nx - 1, x + 1);
+            gTmp[y * nx + x] = 0.25 * groundGrid[y * nx + xl] + 0.5 * groundGrid[y * nx + x] + 0.25 * groundGrid[y * nx + xr];
+          }
+        }
+        for (let y = 0; y < ny; y++) {
+          const yu = Math.max(0, y - 1), yd = Math.min(ny - 1, y + 1);
+          for (let x = 0; x < nx; x++) {
+            groundGrid[y * nx + x] = 0.25 * gTmp[yu * nx + x] + 0.5 * gTmp[y * nx + x] + 0.25 * gTmp[yd * nx + x];
+          }
+        }
       }
     } else {
       groundGrid.fill(Infinity);
@@ -369,7 +389,8 @@ window.TeaCloudViewer = (() => {
       const h = Math.max(0.0, elevs[i] - groundGrid[idx]);
 
       if (c === 2 || c === 3 || c === 4) {
-        if (elevs[i] > teaGrid[idx]) teaGrid[idx] = elevs[i];
+        const capped = Math.min(elevs[i], groundGrid[idx] + 2.2);
+        if (capped > teaGrid[idx]) teaGrid[idx] = capped;
         if ((c === 3 || c === 4) && h > maxTeaHag && h < 3.5) maxTeaHag = h;
       }
       if (c === 2 || c === 3 || c === 4 || c === 5) {
