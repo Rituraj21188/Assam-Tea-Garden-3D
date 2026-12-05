@@ -1,0 +1,52 @@
+{
+  "name": "Assam Tea Garden Sample (Replace via Kaggle Notebook)",
+  "pointCount": 40558,
+  "files": [
+    "data/Tea_Garden_Sample.las"
+  ],
+  "orthoFile": "data/Tea_Garden_Ortho.pmtiles",
+  "localCentered": true,
+  "boundsWgs84": [
+    [
+      94.209,
+      26.749
+    ],
+    [
+      94.211,
+      26.751
+    ]
+  ],
+  "extentMeters": {
+    "width": 119.99566222337842,
+    "length": 89.99669240330942,
+    "elevMin": 101.46859813410168,
+    "elevMax": 118.177470408298
+  },
+  "classes": {
+    "2": {
+      "label": "Ground",
+      "color": "#c69f68",
+      "count": 12000
+    },
+    "3": {
+      "label": "Tea Bushes",
+      "color": "#7ee787",
+      "count": 16149
+    },
+    "5": {
+      "label": "Shade Trees",
+      "color": "#14b8a6",
+      "count": 10169
+    },
+    "6": {
+      "label": "Structures",
+      "color": "#f97316",
+      "count": 1036
+    },
+    "1": {
+      "label": "Unclassified",
+      "color": "#94a3b8",
+      "count": 1204
+    }
+  }
+}
