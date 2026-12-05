@@ -357,13 +357,24 @@ window.TeaCloudViewer = (() => {
     }
 
     const teaGrid = new Float32Array(groundGrid);
+    const fullCanopyGrid = new Float32Array(groundGrid);
+    let maxTreeHag = 0.0;
+    let maxTeaHag = 0.0;
+
     for (let i = 0; i < n; i++) {
       const c = classes[i] & 0x1f;
+      const gx = Math.min(nx - 1, Math.max(0, Math.floor((lx[i] - minX) / cellSize)));
+      const gy = Math.min(ny - 1, Math.max(0, Math.floor((ly[i] - minY) / cellSize)));
+      const idx = gy * nx + gx;
+      const h = Math.max(0.0, elevs[i] - groundGrid[idx]);
+
       if (c === 2 || c === 3 || c === 4) {
-        const gx = Math.min(nx - 1, Math.max(0, Math.floor((lx[i] - minX) / cellSize)));
-        const gy = Math.min(ny - 1, Math.max(0, Math.floor((ly[i] - minY) / cellSize)));
-        const idx = gy * nx + gx;
         if (elevs[i] > teaGrid[idx]) teaGrid[idx] = elevs[i];
+        if ((c === 3 || c === 4) && h > maxTeaHag && h < 3.5) maxTeaHag = h;
+      }
+      if (c === 2 || c === 3 || c === 4 || c === 5) {
+        if (elevs[i] > fullCanopyGrid[idx]) fullCanopyGrid[idx] = elevs[i];
+        if (c === 5 && h > maxTreeHag && h < 45.0) maxTreeHag = h;
       }
     }
 
@@ -377,7 +388,7 @@ window.TeaCloudViewer = (() => {
     }
     return {
       hags, hagMin: 0.0, hagMax, minX, maxX, minY, maxY,
-      gridMeta: { minX, minY, cellSize, nx, ny, groundGrid, teaGrid },
+      gridMeta: { minX, minY, cellSize, nx, ny, groundGrid, teaGrid, fullCanopyGrid, maxTreeHag, maxTeaHag },
     };
   }
 
@@ -399,7 +410,7 @@ window.TeaCloudViewer = (() => {
     geometry.computeBoundingSphere();
 
     sceneRadius = geometry.boundingSphere ? Math.max(geometry.boundingSphere.radius, 10.0) : 100.0;
-    const initialSize = parseFloat(document.getElementById('slider-pt-size').value) || 1.8;
+    const initialSize = parseFloat(document.getElementById('slider-pt-size')?.value) || 1.5;
 
     shaderMaterial = new THREE.ShaderMaterial({
       vertexShader: VERTEX_SHADER,
@@ -721,13 +732,15 @@ window.TeaCloudViewer = (() => {
       classState[6] ? 1.0 : 0.0,
       classState.other ? 1.0 : 0.0
     );
+    window.TeaDroneSim?.onClassFilterChanged?.(classState);
   }
 
   function configureSlicerBounds() {
     if (!rawData) return;
+    const posSlider = document.getElementById('slice-pos-slider');
+    if (!posSlider) return;
     const axis = document.getElementById('slice-axis').value;
     const halfSpan = Math.max(10, Math.ceil((axis === 'x' ? rawData.extentX : rawData.extentY) * 0.52));
-    const posSlider = document.getElementById('slice-pos-slider');
     posSlider.min = -halfSpan;
     posSlider.max = halfSpan;
     posSlider.value = 0;
@@ -1051,38 +1064,41 @@ window.TeaCloudViewer = (() => {
       syncElevationSliderBounds();
     });
 
-    // Cross-section slicer
-    document.getElementById('toggle-slice').addEventListener('change', (e) => {
+    // Cross-section slicer (optional UI elements)
+    document.getElementById('toggle-slice')?.addEventListener('change', (e) => {
       const on = e.target.checked;
-      document.getElementById('slice-controls').classList.toggle('hidden', !on);
+      document.getElementById('slice-controls')?.classList.toggle('hidden', !on);
       if (shaderMaterial) shaderMaterial.uniforms.uSliceEnabled.value = on ? 1.0 : 0.0;
       updateVisibleStats();
     });
-    document.getElementById('slice-axis').addEventListener('change', (e) => {
+    document.getElementById('slice-axis')?.addEventListener('change', (e) => {
       if (shaderMaterial) shaderMaterial.uniforms.uSliceAxis.value = e.target.value === 'x' ? 0.0 : 1.0;
       configureSlicerBounds();
       updateVisibleStats();
     });
-    document.getElementById('slice-pos-slider').addEventListener('input', (e) => {
+    document.getElementById('slice-pos-slider')?.addEventListener('input', (e) => {
       const v = parseFloat(e.target.value);
-      document.getElementById('slice-pos-label').innerText = `${v.toFixed(1)} m`;
+      const lbl = document.getElementById('slice-pos-label');
+      if (lbl) lbl.innerText = `${v.toFixed(1)} m`;
       if (shaderMaterial) shaderMaterial.uniforms.uSliceCenter.value = v;
       updateVisibleStats();
     });
-    document.getElementById('slice-width-slider').addEventListener('input', (e) => {
+    document.getElementById('slice-width-slider')?.addEventListener('input', (e) => {
       const v = parseFloat(e.target.value);
-      document.getElementById('slice-width-label').innerText = `${v.toFixed(1)} m`;
+      const lbl = document.getElementById('slice-width-label');
+      if (lbl) lbl.innerText = `${v.toFixed(1)} m`;
       if (shaderMaterial) shaderMaterial.uniforms.uSliceHalfWidth.value = v * 0.5;
       updateVisibleStats();
     });
 
-    // EDL Depth Shading controls
-    document.getElementById('toggle-edl').addEventListener('change', (e) => {
+    // EDL Depth Shading controls (optional UI elements)
+    document.getElementById('toggle-edl')?.addEventListener('change', (e) => {
       edlEnabled = e.target.checked;
     });
-    document.getElementById('slider-edl').addEventListener('input', (e) => {
+    document.getElementById('slider-edl')?.addEventListener('input', (e) => {
       const v = parseFloat(e.target.value);
-      document.getElementById('label-edl-strength').innerText = v.toFixed(1);
+      const lbl = document.getElementById('label-edl-strength');
+      if (lbl) lbl.innerText = v.toFixed(1);
       if (edlMaterial) edlMaterial.uniforms.uEdlStrength.value = v;
     });
 
@@ -1119,8 +1135,8 @@ window.TeaCloudViewer = (() => {
     document.getElementById('cam-top').addEventListener('click', () => setCameraPreset('top'));
     document.getElementById('cam-side').addEventListener('click', () => setCameraPreset('side'));
 
-    // Local file picker & drag-drop
-    document.getElementById('local-cloud-input').addEventListener('change', (e) => {
+    // Local file picker & drag-drop (drag-drop still works even if picker button hidden)
+    document.getElementById('local-cloud-input')?.addEventListener('change', (e) => {
       if (e.target.files?.[0]) loadLocalFile(e.target.files[0]);
     });
     const dropOverlay = document.getElementById('drop-overlay');
@@ -1196,8 +1212,8 @@ window.TeaCloudViewer = (() => {
   }
 
   function sampleWorldY(worldX, worldZ) {
-    if (!terrainGridInfo) return { groundY: 0, canopyY: 0 };
-    const { minX, minY, cellSize, nx, ny, groundGrid, teaGrid, midZ } = terrainGridInfo;
+    if (!terrainGridInfo) return { groundY: 0, canopyY: 0, fullCanopyY: 0 };
+    const { minX, minY, cellSize, nx, ny, groundGrid, teaGrid, fullCanopyGrid, midZ } = terrainGridInfo;
     const lx = worldX;
     const ly = -worldZ;
     const fx = Math.min(nx - 1.001, Math.max(0, (lx - minX) / cellSize));
@@ -1211,13 +1227,21 @@ window.TeaCloudViewer = (() => {
              + (1 - tx) * ty * groundGrid[i01] + tx * ty * groundGrid[i11];
     const cZ = (1 - tx) * (1 - ty) * teaGrid[i00] + tx * (1 - ty) * teaGrid[i10]
              + (1 - tx) * ty * teaGrid[i01] + tx * ty * teaGrid[i11];
-    return { groundY: gZ - midZ, canopyY: cZ - midZ };
+    const fZ = (1 - tx) * (1 - ty) * fullCanopyGrid[i00] + tx * (1 - ty) * fullCanopyGrid[i10]
+             + (1 - tx) * ty * fullCanopyGrid[i01] + tx * ty * fullCanopyGrid[i11];
+    return { groundY: gZ - midZ, canopyY: cZ - midZ, fullCanopyY: fZ - midZ };
   }
 
   return {
     init, setActive, resize,
     resetCamera: () => setCameraPreset('oblique'),
     registerFrameCallback: (fn) => frameCallbacks.push(fn),
-    getContext: () => ({ scene, camera, controls, sampleWorldY, manifest: loadedManifest }),
+    getContext: () => ({
+      scene, camera, controls, sampleWorldY,
+      manifest: loadedManifest,
+      maxTreeHag: terrainGridInfo?.maxTreeHag || 0,
+      maxTeaHag: terrainGridInfo?.maxTeaHag || 0,
+      treesVisible: !!classState[5],
+    }),
   };
 })();

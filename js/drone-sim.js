@@ -18,6 +18,7 @@ window.TeaDroneSim = (() => {
   // 3D Scene objects
   let rootGroup = null;
   let overlayGroup = null;
+  let droneSimGroup = null;
   let pathLine = null;
   let droneGroup = null;
   let rotors = [];
@@ -34,8 +35,14 @@ window.TeaDroneSim = (() => {
   let isPlaying = false;
   let followDrone = false;
   let showBoundary = true;
+  let showDroneGrid = true;
+  let autoClearTrees = true;
+  let treesVisible = true;
+  let maxTreeHag = 0;
+  let maxTeaHag = 0;
+  let cloudCtxRef = null;
   let swathWidth = 5.0;
-  let altitudeAGL = 3.5;
+  let altitudeAGL = 4.0;
   let headingDeg = 12;
   let speedMult = 1.5;
 
@@ -316,9 +323,37 @@ window.TeaDroneSim = (() => {
     }
   }
 
+  function getFlightY(lx, wz, sampleWorldY) {
+    const { groundY, canopyY, fullCanopyY } = sampleWorldY(lx, wz);
+    const teaBaseY = canopyY + altitudeAGL;
+    if (treesVisible && autoClearTrees && fullCanopyY !== undefined) {
+      return {
+        flightY: Math.max(teaBaseY, fullCanopyY + 2.2),
+        groundY,
+        canopyY,
+        hagActual: Math.max(teaBaseY, fullCanopyY + 2.2) - groundY,
+      };
+    }
+    return { flightY: teaBaseY, groundY, canopyY, hagActual: teaBaseY - groundY };
+  }
+
+  function updateClearanceHint() {
+    const el = document.getElementById('sim-clearance-hint');
+    if (!el) return;
+    if (treesVisible && maxTreeHag > 2.5) {
+      const safeAlt = (maxTreeHag + 2.2).toFixed(1);
+      el.innerHTML = `<i class="fa-solid fa-tree text-teal-400 mr-1"></i>Shade trees up to <b>${maxTreeHag.toFixed(1)} m</b> • Safe Alt ≥ <b>${safeAlt} m</b>`;
+      el.className = 'text-[10px] text-teal-200 bg-teal-500/10 border border-teal-500/25 rounded-lg px-2 py-1';
+    } else {
+      const teaH = maxTeaHag > 0.2 ? maxTeaHag.toFixed(1) : '1.2';
+      el.innerHTML = `<i class="fa-solid fa-seedling text-emerald-400 mr-1"></i>Low-tree / tea (${teaH} m) • Optimal Spray <b>2.5–4.5 m</b>`;
+      el.className = 'text-[10px] text-emerald-200 bg-emerald-500/10 border border-emerald-500/25 rounded-lg px-2 py-1';
+    }
+  }
+
   function rebuildFlightPathVisual(sampleWorldY) {
     if (pathLine) {
-      rootGroup.remove(pathLine);
+      droneSimGroup.remove(pathLine);
       pathLine.geometry?.dispose();
       pathLine.material?.dispose();
     }
@@ -328,18 +363,17 @@ window.TeaDroneSim = (() => {
     for (let i = 0; i < segments.length; i++) {
       const s = segments[i];
       if (i === 0) {
-        const { canopyY } = sampleWorldY(s.x0, -s.y0);
-        pts.push(new THREE.Vector3(s.x0, canopyY + altitudeAGL, -s.y0));
+        const { flightY } = getFlightY(s.x0, -s.y0, sampleWorldY);
+        pts.push(new THREE.Vector3(s.x0, flightY, -s.y0));
       }
-      const { canopyY } = sampleWorldY(s.x1, -s.y1);
-      pts.push(new THREE.Vector3(s.x1, canopyY + altitudeAGL, -s.y1));
+      const { flightY } = getFlightY(s.x1, -s.y1, sampleWorldY);
+      pts.push(new THREE.Vector3(s.x1, flightY, -s.y1));
     }
     pathLine = new THREE.Line(
       new THREE.BufferGeometry().setFromPoints(pts),
       new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.45 })
     );
-    pathLine.visible = showBoundary;
-    rootGroup.add(pathLine);
+    droneSimGroup.add(pathLine);
   }
 
   function buildDroneMesh() {
@@ -414,7 +448,7 @@ window.TeaDroneSim = (() => {
       sprayCones.push(cone);
     }
 
-    rootGroup.add(droneGroup);
+    droneSimGroup.add(droneGroup);
   }
 
   function buildSprayParticles() {
@@ -440,7 +474,7 @@ window.TeaDroneSim = (() => {
       })
     );
     particleSystem.frustumCulled = false;
-    rootGroup.add(particleSystem);
+    droneSimGroup.add(particleSystem);
   }
 
   function buildSwathRibbon() {
@@ -462,7 +496,7 @@ window.TeaDroneSim = (() => {
       })
     );
     swathMesh.frustumCulled = false;
-    rootGroup.add(swathMesh);
+    droneSimGroup.add(swathMesh);
   }
 
   function appendSwathSegment(x0, y0, z0, x1, y1, z1, width) {
@@ -511,8 +545,8 @@ window.TeaDroneSim = (() => {
 
     if (segments.length && droneGroup) {
       const s0 = segments[0];
-      const { canopyY } = sampleWorldY(s0.x0, -s0.y0);
-      droneGroup.position.set(s0.x0, canopyY + altitudeAGL, -s0.y0);
+      const { flightY } = getFlightY(s0.x0, -s0.y0, sampleWorldY);
+      droneGroup.position.set(s0.x0, flightY, -s0.y0);
       droneGroup.rotation.y = Math.atan2(s0.x1 - s0.x0, -(s0.y1 - s0.y0));
     }
     updateSimTelemetry(false, false, true);
@@ -547,7 +581,7 @@ window.TeaDroneSim = (() => {
 
   function stepSimulation(dt, ctx) {
     const { sampleWorldY, camera, controls } = ctx;
-    if (!droneGroup || !segments.length) return;
+    if (!droneGroup || !segments.length || !showDroneGrid) return;
 
     // Always spin rotors gently when active or hovered
     const rotorSpin = isPlaying ? 32.0 : 8.0;
@@ -561,20 +595,24 @@ window.TeaDroneSim = (() => {
       const dp = droneGroup.position;
       const yaw = droneGroup.rotation.y;
       const cosY = Math.cos(yaw), sinY = Math.sin(yaw);
+      const { canopyY: localCanopyY } = sampleWorldY(dp.x, dp.z);
+      const dropH = Math.max(2.5, dp.y - localCanopyY);
 
       for (let i = 0; i < particleData.length; i++) {
         const pd = particleData[i];
         if (!pd.active) {
-          if (isPlaying && currentDroneState.spraying && Math.random() < 0.35) {
+          if (isPlaying && currentDroneState.spraying && Math.random() < 0.38) {
             const nozzleSide = (i % 2 === 0 ? -0.95 : 0.95);
             const wx = dp.x + nozzleSide * cosY;
             const wz = dp.z - nozzleSide * sinY;
             arr[i * 3] = wx + (Math.random() - 0.5) * 0.4;
             arr[i * 3 + 1] = dp.y - 0.55;
             arr[i * 3 + 2] = wz + (Math.random() - 0.5) * 0.4;
-            pd.vx = (Math.random() - 0.5) * 1.4;
-            pd.vy = -3.8 - Math.random() * 1.5;
-            pd.vz = (Math.random() - 0.5) * 1.4;
+            const fallSpeed = Math.max(4.0, dropH * 1.15);
+            pd.vx = (Math.random() - 0.5) * (1.2 + dropH * 0.08);
+            pd.vy = -fallSpeed - Math.random() * 1.4;
+            pd.vz = (Math.random() - 0.5) * (1.2 + dropH * 0.08);
+            pd.maxLife = Math.min(1.8, dropH / fallSpeed);
             pd.life = 0;
             pd.active = true;
           }
@@ -628,13 +666,16 @@ window.TeaDroneSim = (() => {
     const ly = seg.y0 + (seg.y1 - seg.y0) * t;
     const wz = -ly;
 
-    const { canopyY } = sampleWorldY(lx, wz);
-    const targetY = canopyY + altitudeAGL;
+    const { flightY, canopyY, hagActual } = getFlightY(lx, wz, sampleWorldY);
+    const targetY = flightY;
 
     // Smooth altitude & heading interpolation
     droneGroup.position.x = lx;
     droneGroup.position.z = wz;
     droneGroup.position.y += (targetY - droneGroup.position.y) * Math.min(1, dt * 6.0);
+
+    const liveAltEl = document.getElementById('sim-live-alt-label');
+    if (liveAltEl) liveAltEl.innerText = `${Math.max(1.0, hagActual).toFixed(1)} m`;
 
     const targetYaw = Math.atan2(seg.x1 - seg.x0, -(seg.y1 - seg.y0));
     let diff = targetYaw - droneGroup.rotation.y;
@@ -646,8 +687,13 @@ window.TeaDroneSim = (() => {
 
     currentDroneState = { x: lx, y: droneGroup.position.y, z: wz, yaw: droneGroup.rotation.y, spraying: seg.spray, overEmpty: seg.overEmpty };
 
-    // Nozzle cones & beacon color
-    sprayCones.forEach((c) => { c.visible = seg.spray; });
+    // Nozzle cones scaled to current flight height above tea canopy
+    const coneDrop = Math.max(2.5, droneGroup.position.y - canopyY - 0.4);
+    sprayCones.forEach((c) => {
+      c.visible = seg.spray;
+      c.scale.set(1 + coneDrop * 0.04, coneDrop / 3.6, 1 + coneDrop * 0.04);
+      c.position.y = -0.58 - coneDrop * 0.5;
+    });
     if (beaconMat) {
       beaconMat.color.setHex(seg.overEmpty ? 0xf59e0b : seg.spray ? 0x22c55e : 0x38bdf8);
     }
@@ -704,7 +750,20 @@ window.TeaDroneSim = (() => {
     document.getElementById('toggle-boundary').addEventListener('change', (e) => {
       showBoundary = e.target.checked;
       if (overlayGroup) overlayGroup.visible = showBoundary;
-      if (pathLine) pathLine.visible = showBoundary;
+    });
+
+    document.getElementById('toggle-drone-grid').addEventListener('change', (e) => {
+      showDroneGrid = e.target.checked;
+      if (droneSimGroup) droneSimGroup.visible = showDroneGrid;
+      if (!showDroneGrid && isPlaying) {
+        isPlaying = false;
+        playBtn.innerHTML = '<i class="fa-solid fa-play"></i><span>Resume</span>';
+      }
+    });
+
+    document.getElementById('toggle-clear-trees').addEventListener('change', (e) => {
+      autoClearTrees = e.target.checked;
+      rebuildFlightPathVisual(sampleWorldY);
     });
 
     document.getElementById('toggle-follow-drone').addEventListener('change', (e) => {
@@ -781,10 +840,19 @@ window.TeaDroneSim = (() => {
     document.getElementById('sim-area-label').innerText = `${netHa.toFixed(2)} ha`;
     document.getElementById('sim-area-label').title = `Gross ${(boundaryAreaM2 / 10000.0).toFixed(2)} ha, Excluded ${(emptyAreaM2 / 10000.0).toFixed(2)} ha`;
 
+    cloudCtxRef = ctx;
+    maxTreeHag = ctx.maxTreeHag || 0;
+    maxTeaHag = ctx.maxTeaHag || 0;
+    treesVisible = ctx.treesVisible !== false;
+
     rootGroup = new THREE.Group();
     ctx.scene.add(rootGroup);
 
     buildBoundaryOverlays(ctx.sampleWorldY);
+    droneSimGroup = new THREE.Group();
+    droneSimGroup.visible = showDroneGrid;
+    rootGroup.add(droneSimGroup);
+
     generateSprayPath();
     rebuildFlightPathVisual(ctx.sampleWorldY);
     buildDroneMesh();
@@ -792,14 +860,23 @@ window.TeaDroneSim = (() => {
     buildSwathRibbon();
     resetSimulation(ctx.sampleWorldY);
     sprayCones.forEach((c) => { c.visible = false; });
+    updateClearanceHint();
 
     bindUI(ctx.sampleWorldY);
     cloudViewer.registerFrameCallback((dt) => stepSimulation(dt, cloudViewer.getContext()));
+  }
+
+  function onClassFilterChanged(classState) {
+    treesVisible = !!classState[5];
+    updateClearanceHint();
+    if (cloudCtxRef?.sampleWorldY && droneSimGroup) {
+      rebuildFlightPathVisual(cloudCtxRef.sampleWorldY);
+    }
   }
 
   function getGeoData() {
     return { boundaryGeo, emptyPatchGeo };
   }
 
-  return { init, getGeoData };
+  return { init, getGeoData, onClassFilterChanged };
 })();
