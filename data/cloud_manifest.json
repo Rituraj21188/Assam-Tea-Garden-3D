@@ -1,52 +1,64 @@
 {
-  "name": "Assam Tea Garden Sample (Replace via Kaggle Notebook)",
-  "pointCount": 40558,
+  "name": "Assam Tea Garden Digital Twin",
+  "pointCount": 20723286,
   "files": [
-    "data/Tea_Garden_Sample.las"
+    "data/Tea_Garden_Part_00.laz",
+    "data/Tea_Garden_Part_01.laz",
+    "data/Tea_Garden_Part_02.laz",
+    "data/Tea_Garden_Part_03.laz",
+    "data/Tea_Garden_Part_04.laz"
   ],
   "orthoFile": "data/Tea_Garden_Ortho.pmtiles",
   "localCentered": true,
+  "origin": {
+    "center_x": 94.86610028605496,
+    "center_y": 27.060312689296435,
+    "is_geographic": true,
+    "m_per_x": 99133.59201588572,
+    "m_per_y": 110540.0
+  },
+  "crsEpsg": 4326,
   "boundsWgs84": [
     [
-      94.209,
-      26.749
+      94.8651512,
+      27.0594981
     ],
     [
-      94.211,
-      26.751
+      94.8670618,
+      27.0612237
     ]
   ],
   "extentMeters": {
-    "width": 119.99566222337842,
-    "length": 89.99669240330942,
-    "elevMin": 101.46859813410168,
-    "elevMax": 118.177470408298
+    "width": 189.40463256835938,
+    "length": 190.74783325195312,
+    "elevMin": 39.82,
+    "elevMax": 64.87
   },
   "classes": {
     "2": {
       "label": "Ground",
       "color": "#c69f68",
-      "count": 12000
+      "count": 6935134
     },
     "3": {
       "label": "Tea Bushes",
       "color": "#7ee787",
-      "count": 16149
+      "count": 4155972
     },
     "5": {
       "label": "Shade Trees",
       "color": "#14b8a6",
-      "count": 10169
+      "count": 9479976
     },
     "6": {
       "label": "Structures",
       "color": "#f97316",
-      "count": 1036
+      "count": 152196
     },
     "1": {
       "label": "Unclassified",
       "color": "#94a3b8",
-      "count": 1204
+      "count": 8
     }
   }
 }
