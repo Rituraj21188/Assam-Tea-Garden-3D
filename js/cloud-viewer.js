@@ -40,6 +40,10 @@ window.TeaCloudViewer = (() => {
   let pointerDownPos = null;
 
   let rawData = null;
+  let terrainGridInfo = null;
+  let loadedManifest = null;
+  const frameCallbacks = [];
+  let lastFrameTime = performance.now();
   const classState = { 1: true, 2: true, 3: true, 5: true, 6: true, other: true };
   let colorMode = 'rgb';
   let elevFilterMode = 'asl';
@@ -275,7 +279,11 @@ window.TeaCloudViewer = (() => {
 
   function animate() {
     requestAnimationFrame(animate);
+    const now = performance.now();
+    const dt = Math.min((now - lastFrameTime) / 1000.0, 0.1);
+    lastFrameTime = now;
     if (isActive && renderer) {
+      for (let i = 0; i < frameCallbacks.length; i++) frameCallbacks[i](dt);
       controls.update();
       renderFrame();
     }
@@ -348,6 +356,17 @@ window.TeaCloudViewer = (() => {
       }
     }
 
+    const teaGrid = new Float32Array(groundGrid);
+    for (let i = 0; i < n; i++) {
+      const c = classes[i] & 0x1f;
+      if (c === 2 || c === 3 || c === 4) {
+        const gx = Math.min(nx - 1, Math.max(0, Math.floor((lx[i] - minX) / cellSize)));
+        const gy = Math.min(ny - 1, Math.max(0, Math.floor((ly[i] - minY) / cellSize)));
+        const idx = gy * nx + gx;
+        if (elevs[i] > teaGrid[idx]) teaGrid[idx] = elevs[i];
+      }
+    }
+
     let hagMax = 1.0;
     for (let i = 0; i < n; i++) {
       const gx = Math.min(nx - 1, Math.max(0, Math.floor((lx[i] - minX) / cellSize)));
@@ -356,7 +375,10 @@ window.TeaCloudViewer = (() => {
       hags[i] = h;
       if (h > hagMax) hagMax = h;
     }
-    return { hags, hagMin: 0.0, hagMax, minX, maxX, minY, maxY };
+    return {
+      hags, hagMin: 0.0, hagMax, minX, maxX, minY, maxY,
+      gridMeta: { minX, minY, cellSize, nx, ny, groundGrid, teaGrid },
+    };
   }
 
   function buildPointCloudMesh(merged) {
@@ -365,7 +387,8 @@ window.TeaCloudViewer = (() => {
       pointsMesh.geometry.dispose();
     }
 
-    const { positions, colors, classes, elevs, hags, elevMin, elevMax, hagMin, hagMax, count, minX, maxX, minY, maxY } = merged;
+    const { positions, colors, classes, elevs, hags, elevMin, elevMax, hagMin, hagMax, count, minX, maxX, minY, maxY, gridMeta } = merged;
+    terrainGridInfo = { ...gridMeta, midZ: 0.5 * (elevMin + elevMax) };
 
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
@@ -1111,6 +1134,7 @@ window.TeaCloudViewer = (() => {
   }
 
   async function init(manifest = null) {
+    loadedManifest = manifest;
     initScene();
     bindUIEvents();
 
@@ -1171,5 +1195,29 @@ window.TeaCloudViewer = (() => {
     }
   }
 
-  return { init, setActive, resize, resetCamera: () => setCameraPreset('oblique') };
+  function sampleWorldY(worldX, worldZ) {
+    if (!terrainGridInfo) return { groundY: 0, canopyY: 0 };
+    const { minX, minY, cellSize, nx, ny, groundGrid, teaGrid, midZ } = terrainGridInfo;
+    const lx = worldX;
+    const ly = -worldZ;
+    const fx = Math.min(nx - 1.001, Math.max(0, (lx - minX) / cellSize));
+    const fy = Math.min(ny - 1.001, Math.max(0, (ly - minY) / cellSize));
+    const gx = Math.floor(fx);
+    const gy = Math.floor(fy);
+    const tx = fx - gx;
+    const ty = fy - gy;
+    const i00 = gy * nx + gx, i10 = i00 + 1, i01 = i00 + nx, i11 = i01 + 1;
+    const gZ = (1 - tx) * (1 - ty) * groundGrid[i00] + tx * (1 - ty) * groundGrid[i10]
+             + (1 - tx) * ty * groundGrid[i01] + tx * ty * groundGrid[i11];
+    const cZ = (1 - tx) * (1 - ty) * teaGrid[i00] + tx * (1 - ty) * teaGrid[i10]
+             + (1 - tx) * ty * teaGrid[i01] + tx * ty * teaGrid[i11];
+    return { groundY: gZ - midZ, canopyY: cZ - midZ };
+  }
+
+  return {
+    init, setActive, resize,
+    resetCamera: () => setCameraPreset('oblique'),
+    registerFrameCallback: (fn) => frameCallbacks.push(fn),
+    getContext: () => ({ scene, camera, controls, sampleWorldY, manifest: loadedManifest }),
+  };
 })();

@@ -203,9 +203,67 @@ window.TeaOrthoViewer = (() => {
         console.error('Ortho PMTiles load error:', err);
         document.getElementById('ortho-bounds-text').innerText = 'Failed to read PMTiles header.';
       }
+
+      await addBoundaryAndDroneLayers();
     });
 
     bindEvents();
+  }
+
+  async function addBoundaryAndDroneLayers() {
+    if (!map) return;
+    try {
+      const [bRes, eRes] = await Promise.all([
+        fetch(new URL('data/Boundary.geojson', window.location.href).href).catch(() => null),
+        fetch(new URL('data/Empty_Patch.geojson', window.location.href).href).catch(() => null),
+      ]);
+      if (bRes?.ok) {
+        const bJson = await bRes.json();
+        map.addSource('garden-boundary', { type: 'geojson', data: bJson });
+        map.addLayer({ id: 'garden-boundary-fill', type: 'fill', source: 'garden-boundary', paint: { 'fill-color': '#22d3ee', 'fill-opacity': 0.06 } });
+        map.addLayer({ id: 'garden-boundary-line', type: 'line', source: 'garden-boundary', paint: { 'line-color': '#22d3ee', 'line-width': 2.5 } });
+      }
+      if (eRes?.ok) {
+        const eJson = await eRes.json();
+        map.addSource('empty-patch', { type: 'geojson', data: eJson });
+        map.addLayer({ id: 'empty-patch-fill', type: 'fill', source: 'empty-patch', paint: { 'fill-color': '#f59e0b', 'fill-opacity': 0.25 } });
+        map.addLayer({ id: 'empty-patch-line', type: 'line', source: 'empty-patch', paint: { 'line-color': '#f59e0b', 'line-width': 2, 'line-dasharray': [2, 2] } });
+      }
+    } catch (_) {}
+
+    map.addSource('drone-trail', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+    map.addLayer({ id: 'drone-trail-pts', type: 'circle', source: 'drone-trail', paint: { 'circle-radius': 4.5, 'circle-color': '#22d3ee', 'circle-opacity': 0.45 } });
+
+    map.addSource('drone-pos', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+    map.addLayer({
+      id: 'drone-pos-dot',
+      type: 'circle',
+      source: 'drone-pos',
+      paint: {
+        'circle-radius': 7,
+        'circle-color': ['case', ['get', 'spraying'], '#22c55e', '#f59e0b'],
+        'circle-stroke-width': 2.5,
+        'circle-stroke-color': '#ffffff',
+      },
+    });
+  }
+
+  function updateDroneOverlay(lonLat, isSpraying, trailCoords) {
+    if (!map || !map.isStyleLoaded()) return;
+    const posSrc = map.getSource('drone-pos');
+    if (posSrc) {
+      posSrc.setData({
+        type: 'FeatureCollection',
+        features: [{ type: 'Feature', properties: { spraying: !!isSpraying }, geometry: { type: 'Point', coordinates: lonLat } }],
+      });
+    }
+    const trailSrc = map.getSource('drone-trail');
+    if (trailSrc && trailCoords?.length) {
+      trailSrc.setData({
+        type: 'FeatureCollection',
+        features: trailCoords.map((c) => ({ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: [c.lon, c.lat] } })),
+      });
+    }
   }
 
   function bindEvents() {
@@ -214,6 +272,16 @@ window.TeaOrthoViewer = (() => {
         map.setLayoutProperty('local-ortho-layer', 'visibility', e.target.checked ? 'visible' : 'none');
       }
     });
+
+    const toggleOrthoBoundary = document.getElementById('toggle-ortho-boundary');
+    if (toggleOrthoBoundary) {
+      toggleOrthoBoundary.addEventListener('change', (e) => {
+        const vis = e.target.checked ? 'visible' : 'none';
+        ['garden-boundary-fill', 'garden-boundary-line', 'empty-patch-fill', 'empty-patch-line'].forEach((id) => {
+          if (map?.getLayer(id)) map.setLayoutProperty(id, 'visibility', vis);
+        });
+      });
+    }
 
     document.getElementById('basemap-select').addEventListener('change', (e) => {
       const cfg = BASEMAPS[e.target.value];
@@ -265,5 +333,5 @@ window.TeaOrthoViewer = (() => {
     if (map) map.resize();
   }
 
-  return { init, recenter, resize, setFootprint };
+  return { init, recenter, resize, setFootprint, updateDroneOverlay };
 })();

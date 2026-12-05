@@ -128,4 +128,5 @@
   window.addEventListener('orientationchange', () => setTimeout(handleResize, 150));
 
   await window.TeaCloudViewer.init(manifest);
+  await window.TeaDroneSim.init(window.TeaCloudViewer);
 })();
