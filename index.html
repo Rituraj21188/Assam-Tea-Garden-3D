@@ -330,19 +330,19 @@
       <div class="space-y-2 pt-1 border-t border-slate-800">
         <div class="flex items-center justify-between text-[11px]">
           <label class="flex items-center gap-2 cursor-pointer text-slate-200">
-            <input type="checkbox" id="toggle-edl" checked class="accent-emerald-400 w-3.5 h-3.5 cursor-pointer" />
-            <span>Eye-Dome Depth Shading (EDL)</span>
+            <input type="checkbox" id="toggle-edl" class="accent-emerald-400 w-3.5 h-3.5 cursor-pointer" />
+            <span>Depth Contour Shading (EDL)</span>
           </label>
-          <span id="label-edl-strength" class="font-mono text-[10px] text-emerald-300">0.7</span>
+          <span id="label-edl-strength" class="font-mono text-[10px] text-emerald-300">0.4</span>
         </div>
-        <input type="range" id="slider-edl" min="0.1" max="2.0" step="0.1" value="0.7" class="w-full single-range cursor-pointer" />
+        <input type="range" id="slider-edl" min="0.1" max="1.5" step="0.1" value="0.4" class="w-full single-range cursor-pointer" />
 
         <div class="space-y-1">
           <div class="flex justify-between text-slate-400 text-[11px]">
             <span>Point Size</span>
-            <span id="label-pt-size" class="text-sky-300 font-mono">2.4 px</span>
+            <span id="label-pt-size" class="text-sky-300 font-mono">1.8 px</span>
           </div>
-          <input type="range" id="slider-pt-size" min="0.5" max="8.0" step="0.1" value="2.4" class="w-full single-range cursor-pointer" />
+          <input type="range" id="slider-pt-size" min="0.5" max="6.0" step="0.1" value="1.8" class="w-full single-range cursor-pointer" />
         </div>
 
         <div class="grid grid-cols-2 gap-2 text-[11px]">
